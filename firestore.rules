@@ -1,0 +1,475 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Primitive Helpers
+    // -------------------------------------------------------------------------
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwnerUid(uid) {
+      return isVerifiedUser() && request.auth.uid == uid;
+    }
+
+    function isStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isBoundedList(val, maxItems) {
+      return val is list && val.size() <= maxItems;
+    }
+
+    function isProjectOwner(projectId) {
+      return isVerifiedUser() &&
+        exists(/databases/$(database)/documents/projects/$(projectId)) &&
+        get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
+    }
+
+    // -------------------------------------------------------------------------
+    // Entity Validation Blueprints
+    // -------------------------------------------------------------------------
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'role', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'email', 'role', 'companyName', 'defaultCurrency', 'defaultHourlyRate', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.uid == request.auth.uid &&
+        isStr(data.displayName, 1, 120) &&
+        isStr(data.email, 3, 200) &&
+        data.role == 'freelancer' &&
+        (!('companyName' in data) || isStr(data.companyName, 0, 120)) &&
+        (!('defaultCurrency' in data) || isStr(data.defaultCurrency, 1, 10)) &&
+        (!('defaultHourlyRate' in data) || (data.defaultHourlyRate is number && data.defaultHourlyRate >= 0 && data.defaultHourlyRate <= 100000)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidProject(data) {
+      return data.keys().hasAll([
+          'ownerId', 'title', 'clientName', 'sourceChannel', 'status',
+          'originalRequest', 'summary', 'budgetSummary', 'timelineSummary',
+          'currentScopeVersion', 'pendingQuestionsCount', 'unresolvedFeedbackCount',
+          'deliverablesCount', 'confirmedRequirements', 'unclearRequirements',
+          'missingInformation', 'contradictions', 'clarificationQuestions',
+          'deliverables', 'responsibilities', 'workflowPlan', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'title', 'clientName', 'sourceChannel', 'status',
+          'originalRequest', 'uploadedFileName', 'summary', 'budgetSummary', 'timelineSummary',
+          'currentScopeVersion', 'pendingQuestionsCount', 'unresolvedFeedbackCount',
+          'deliverablesCount', 'taskStats', 'confirmedRequirements', 'unclearRequirements',
+          'missingInformation', 'contradictions', 'clarificationQuestions',
+          'deliverables', 'responsibilities', 'acceptanceCriteria', 'workflowPlan', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        isStr(data.title, 1, 200) &&
+        isStr(data.clientName, 1, 120) &&
+        data.sourceChannel in ['Fiverr', 'Email', 'Upwork', 'Document', 'Other'] &&
+        data.status in ['Draft', 'In Review', 'Approved', 'Active', 'Scope Change Pending', 'Completed'] &&
+        isStr(data.originalRequest, 1, 40000) &&
+        (!('uploadedFileName' in data) || isStr(data.uploadedFileName, 0, 255)) &&
+        isStr(data.summary, 0, 5000) &&
+        isStr(data.budgetSummary, 0, 500) &&
+        isStr(data.timelineSummary, 0, 500) &&
+        data.currentScopeVersion is int && data.currentScopeVersion >= 1 && data.currentScopeVersion <= 1000 &&
+        data.pendingQuestionsCount is int && data.pendingQuestionsCount >= 0 && data.pendingQuestionsCount <= 500 &&
+        data.unresolvedFeedbackCount is int && data.unresolvedFeedbackCount >= 0 && data.unresolvedFeedbackCount <= 500 &&
+        data.deliverablesCount is int && data.deliverablesCount >= 0 && data.deliverablesCount <= 500 &&
+        isBoundedList(data.confirmedRequirements, 60) &&
+        (data.confirmedRequirements.size() == 0 || data.confirmedRequirements[0] is map) &&
+        isBoundedList(data.unclearRequirements, 60) &&
+        (data.unclearRequirements.size() == 0 || data.unclearRequirements[0] is map) &&
+        isBoundedList(data.missingInformation, 60) &&
+        (data.missingInformation.size() == 0 || data.missingInformation[0] is map) &&
+        isBoundedList(data.contradictions, 40) &&
+        (data.contradictions.size() == 0 || data.contradictions[0] is map) &&
+        isBoundedList(data.clarificationQuestions, 40) &&
+        (data.clarificationQuestions.size() == 0 || data.clarificationQuestions[0] is map) &&
+        isBoundedList(data.deliverables, 60) &&
+        (data.deliverables.size() == 0 || data.deliverables[0] is map) &&
+        isBoundedList(data.responsibilities, 40) &&
+        (data.responsibilities.size() == 0 || data.responsibilities[0] is map) &&
+        (!('acceptanceCriteria' in data) || (isBoundedList(data.acceptanceCriteria, 40) && (data.acceptanceCriteria.size() == 0 || data.acceptanceCriteria[0] is map))) &&
+        (!('taskStats' in data) || data.taskStats is map) &&
+        data.workflowPlan is map &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidProjectTask(data, projectId) {
+      return data.keys().hasAll(['ownerId', 'projectId', 'title', 'description', 'phase', 'status', 'source', 'priority', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'ownerId', 'projectId', 'title', 'description', 'phase', 'status', 'source', 'priority',
+          'dependencyNote', 'subtasks', 'requiredInputs', 'dependsOnTaskIds', 'estimatedDays',
+          'durationNote', 'startDayOffset', 'assigneeRole', 'acceptanceCriteria', 'approvalRequired',
+          'clientApprovalStatus', 'waitingForClientReason', 'blockerReason', 'notes', 'relatedRequirementText',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.projectId == projectId &&
+        isStr(data.title, 1, 240) &&
+        isStr(data.description, 0, 2000) &&
+        isStr(data.phase, 1, 120) &&
+        data.status in ['Todo', 'In Progress', 'Waiting for Client', 'Blocked', 'Done'] &&
+        data.source in ['Client Confirmed', 'AI Suggested', 'Scope Change Approved', 'Manual'] &&
+        data.priority in ['Low', 'Medium', 'High'] &&
+        (!('dependencyNote' in data) || isStr(data.dependencyNote, 0, 500)) &&
+        (!('subtasks' in data) || (isBoundedList(data.subtasks, 25) && (data.subtasks.size() == 0 || data.subtasks[0] is map))) &&
+        (!('requiredInputs' in data) || (isBoundedList(data.requiredInputs, 25) && (data.requiredInputs.size() == 0 || data.requiredInputs[0] is string))) &&
+        (!('dependsOnTaskIds' in data) || (isBoundedList(data.dependsOnTaskIds, 25) && (data.dependsOnTaskIds.size() == 0 || isValidId(data.dependsOnTaskIds[0])))) &&
+        (!('estimatedDays' in data) || (data.estimatedDays is number && data.estimatedDays >= 0 && data.estimatedDays <= 365)) &&
+        (!('durationNote' in data) || isStr(data.durationNote, 0, 200)) &&
+        (!('startDayOffset' in data) || (data.startDayOffset is int && data.startDayOffset >= 0 && data.startDayOffset <= 1000)) &&
+        (!('assigneeRole' in data) || isStr(data.assigneeRole, 0, 120)) &&
+        (!('acceptanceCriteria' in data) || (isBoundedList(data.acceptanceCriteria, 25) && (data.acceptanceCriteria.size() == 0 || data.acceptanceCriteria[0] is map))) &&
+        (!('approvalRequired' in data) || data.approvalRequired is bool) &&
+        (!('clientApprovalStatus' in data) || data.clientApprovalStatus in ['Not Required', 'Pending Client Approval', 'Approved']) &&
+        (!('waitingForClientReason' in data) || isStr(data.waitingForClientReason, 0, 500)) &&
+        (!('blockerReason' in data) || isStr(data.blockerReason, 0, 500)) &&
+        (!('notes' in data) || isStr(data.notes, 0, 2000)) &&
+        (!('relatedRequirementText' in data) || isStr(data.relatedRequirementText, 0, 500)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFeedbackItem(data, projectId) {
+      return data.keys().hasAll([
+          'ownerId', 'projectId', 'rawFeedback', 'contentHash', 'submissionMethod',
+          'submittedByLabel', 'classification', 'approvalStatus', 'scopeImpactDetected',
+          'analysis', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'projectId', 'rawFeedback', 'contentHash', 'submissionMethod',
+          'submittedByLabel', 'classification', 'approvalStatus', 'scopeImpactDetected',
+          'analysis', 'decisionNote', 'resultingScopeVersion', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.projectId == projectId &&
+        isStr(data.rawFeedback, 1, 20000) &&
+        isStr(data.contentHash, 8, 128) &&
+        data.submissionMethod in ['Freelancer Paste', 'Document Upload', 'Client Portal Link'] &&
+        isStr(data.submittedByLabel, 1, 120) &&
+        data.classification in ['Pending Analysis', 'Bug', 'In-scope Revision', 'New Feature', 'Clarification', 'Contradiction', 'Duplicate'] &&
+        data.approvalStatus in ['Pending Review', 'Approved In-Scope', 'Approved Scope Change', 'Declined', 'Needs Client Reply'] &&
+        data.scopeImpactDetected is bool &&
+        data.analysis is map &&
+        (!('decisionNote' in data) || isStr(data.decisionNote, 0, 2000)) &&
+        (!('resultingScopeVersion' in data) || (data.resultingScopeVersion is int && data.resultingScopeVersion >= 1 && data.resultingScopeVersion <= 1000)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidScopeVersion(data, projectId) {
+      return data.keys().hasAll(['ownerId', 'projectId', 'versionNumber', 'changeSummary', 'reason', 'approvedBy', 'snapshot', 'createdAt']) &&
+        data.keys().hasOnly(['ownerId', 'projectId', 'versionNumber', 'changeSummary', 'reason', 'approvedBy', 'snapshot', 'createdAt']) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.projectId == projectId &&
+        data.versionNumber is int && data.versionNumber >= 1 && data.versionNumber <= 1000 &&
+        isStr(data.changeSummary, 1, 2000) &&
+        isStr(data.reason, 1, 1000) &&
+        isStr(data.approvedBy, 1, 120) &&
+        data.snapshot is map &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidActivityRecord(data, projectId) {
+      return data.keys().hasAll(['ownerId', 'projectId', 'projectTitle', 'actionType', 'summary', 'createdAt']) &&
+        data.keys().hasOnly(['ownerId', 'projectId', 'projectTitle', 'actionType', 'summary', 'createdAt']) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.projectId == projectId &&
+        isStr(data.projectTitle, 1, 200) &&
+        isStr(data.actionType, 1, 80) &&
+        isStr(data.summary, 1, 1000) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidFeedbackPortal(data) {
+      return data.keys().hasAll(['ownerId', 'projectId', 'projectTitle', 'clientName', 'approvedSummary', 'deliverablesList', 'active', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'projectId', 'projectTitle', 'clientName', 'approvedSummary', 'deliverablesList', 'active', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        isValidId(data.projectId) &&
+        isStr(data.projectTitle, 1, 200) &&
+        isStr(data.clientName, 1, 120) &&
+        isStr(data.approvedSummary, 0, 3000) &&
+        isBoundedList(data.deliverablesList, 60) &&
+        (data.deliverablesList.size() == 0 || data.deliverablesList[0] is string) &&
+        data.active is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPortalSecret(data, portalId) {
+      return data.keys().hasAll(['ownerId', 'portalId', 'accessCode', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'portalId', 'accessCode', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.portalId == portalId &&
+        isStr(data.accessCode, 6, 32) &&
+        data.accessCode.matches('^[a-zA-Z0-9]+$') &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidClientSubmission(data, portalId) {
+      return data.keys().hasAll(['portalId', 'projectId', 'accessCode', 'clientLabel', 'rawFeedback', 'contentHash', 'imported', 'createdAt']) &&
+        data.keys().hasOnly(['portalId', 'projectId', 'accessCode', 'clientLabel', 'rawFeedback', 'contentHash', 'imported', 'createdAt']) &&
+        data.portalId == portalId &&
+        isValidId(data.projectId) &&
+        isStr(data.accessCode, 6, 32) &&
+        data.accessCode.matches('^[a-zA-Z0-9]+$') &&
+        isStr(data.clientLabel, 1, 120) &&
+        isStr(data.rawFeedback, 1, 20000) &&
+        isStr(data.contentHash, 8, 128) &&
+        data.imported is bool &&
+        data.createdAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection Rules
+    // -------------------------------------------------------------------------
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwnerUid(userId);
+      allow list: if false;
+      allow create: if isValidId(userId) && isOwnerUid(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) && isOwnerUid(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().role == existing().role &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'companyName', 'defaultCurrency', 'defaultHourlyRate', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /projects/{projectId} {
+      allow get: if isValidId(projectId) && isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow list: if isVerifiedUser() && resource.data.ownerId == request.auth.uid;
+      allow create: if isValidId(projectId) && isVerifiedUser() &&
+        isValidProject(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(projectId) && isVerifiedUser() &&
+        isValidProject(incoming()) &&
+        existing().ownerId == request.auth.uid &&
+        existing().status != 'Completed' &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Action: Edit Requirements & Clarifications
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'clientName', 'summary', 'budgetSummary', 'timelineSummary',
+            'confirmedRequirements', 'unclearRequirements', 'missingInformation',
+            'contradictions', 'clarificationQuestions', 'deliverables', 'responsibilities',
+            'acceptanceCriteria', 'pendingQuestionsCount', 'deliverablesCount', 'status', 'updatedAt'
+          ]) ||
+          // Action: Re-Analyse Existing Project
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'clientName', 'sourceChannel', 'status', 'originalRequest', 'uploadedFileName',
+            'summary', 'budgetSummary', 'timelineSummary', 'currentScopeVersion',
+            'pendingQuestionsCount', 'deliverablesCount', 'taskStats', 'confirmedRequirements',
+            'unclearRequirements', 'missingInformation', 'contradictions',
+            'clarificationQuestions', 'deliverables', 'responsibilities',
+            'acceptanceCriteria', 'workflowPlan', 'updatedAt'
+          ]) ||
+          // Action: Update Workflow Plan or Approve Scope
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'workflowPlan', 'taskStats', 'status', 'currentScopeVersion', 'deliverables',
+            'deliverablesCount', 'updatedAt'
+          ]) ||
+          // Action: Apply Approved Scope Change from Feedback
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'currentScopeVersion', 'deliverables', 'deliverablesCount',
+            'confirmedRequirements', 'workflowPlan', 'budgetSummary', 'timelineSummary',
+            'unresolvedFeedbackCount', 'updatedAt'
+          ]) ||
+          // Action: Sync Feedback Counters
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'unresolvedFeedbackCount', 'status', 'updatedAt'
+          ]) ||
+          // Action: Sync Task Progress Stats
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'taskStats', 'updatedAt'
+          ])
+        );
+      allow delete: if isValidId(projectId) && isVerifiedUser() && existing().ownerId == request.auth.uid;
+
+      match /tasks/{taskId} {
+        allow get: if isValidId(projectId) && isValidId(taskId) && isProjectOwner(projectId);
+        allow list: if isValidId(projectId) && isVerifiedUser() && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(projectId) && isValidId(taskId) && isVerifiedUser() &&
+          isValidProjectTask(incoming(), projectId) &&
+          isProjectOwner(projectId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(projectId) && isValidId(taskId) && isVerifiedUser() &&
+          isValidProjectTask(incoming(), projectId) &&
+          isProjectOwner(projectId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().projectId == existing().projectId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            // Action: Update Task Status or Execution Details
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'description', 'phase', 'status', 'priority', 'dependencyNote',
+              'subtasks', 'requiredInputs', 'dependsOnTaskIds', 'estimatedDays',
+              'durationNote', 'startDayOffset', 'assigneeRole', 'acceptanceCriteria',
+              'approvalRequired', 'clientApprovalStatus', 'waitingForClientReason',
+              'blockerReason', 'notes', 'relatedRequirementText', 'updatedAt'
+            ])
+          );
+        allow delete: if isValidId(projectId) && isValidId(taskId) && isProjectOwner(projectId);
+      }
+
+      match /feedback/{feedbackId} {
+        allow get: if isValidId(projectId) && isValidId(feedbackId) && isProjectOwner(projectId);
+        allow list: if isValidId(projectId) && isVerifiedUser() && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(projectId) && isValidId(feedbackId) && isVerifiedUser() &&
+          isValidFeedbackItem(incoming(), projectId) &&
+          isProjectOwner(projectId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(projectId) && isValidId(feedbackId) && isVerifiedUser() &&
+          isValidFeedbackItem(incoming(), projectId) &&
+          isProjectOwner(projectId) &&
+          existing().approvalStatus in ['Pending Review', 'Needs Client Reply'] &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().projectId == existing().projectId &&
+          incoming().rawFeedback == existing().rawFeedback &&
+          incoming().contentHash == existing().contentHash &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            // Action: Attach AI Analysis
+            incoming().diff(existing()).affectedKeys().hasOnly(['classification', 'scopeImpactDetected', 'analysis', 'updatedAt']) ||
+            // Action: Record Freelancer Approval Decision
+            incoming().diff(existing()).affectedKeys().hasOnly(['approvalStatus', 'decisionNote', 'resultingScopeVersion', 'updatedAt'])
+          );
+        allow delete: if isValidId(projectId) && isValidId(feedbackId) && isProjectOwner(projectId);
+      }
+
+      match /scopeVersions/{versionId} {
+        allow get: if isValidId(projectId) && isValidId(versionId) && isProjectOwner(projectId);
+        allow list: if isValidId(projectId) && isVerifiedUser() && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(projectId) && isValidId(versionId) && isVerifiedUser() &&
+          isValidScopeVersion(incoming(), projectId) &&
+          isProjectOwner(projectId) &&
+          incoming().createdAt == request.time;
+        allow update, delete: if false;
+      }
+
+      match /activity/{activityId} {
+        allow get: if isValidId(projectId) && isValidId(activityId) && isProjectOwner(projectId);
+        allow list: if isValidId(projectId) && isVerifiedUser() && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(projectId) && isValidId(activityId) && isVerifiedUser() &&
+          isValidActivityRecord(incoming(), projectId) &&
+          isProjectOwner(projectId) &&
+          incoming().createdAt == request.time;
+        allow update, delete: if false;
+      }
+    }
+
+    match /feedbackPortals/{portalId} {
+      allow get: if isValidId(portalId) && (
+        (isVerifiedUser() && existing().ownerId == request.auth.uid) ||
+        existing().active == true
+      );
+      allow list: if isVerifiedUser() && resource.data.ownerId == request.auth.uid;
+      allow create: if isValidId(portalId) && isVerifiedUser() &&
+        isValidFeedbackPortal(incoming()) &&
+        isProjectOwner(incoming().projectId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(portalId) && isVerifiedUser() &&
+        isValidFeedbackPortal(incoming()) &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().projectId == existing().projectId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['active', 'approvedSummary', 'deliverablesList', 'updatedAt'])
+        );
+      allow delete: if isValidId(portalId) && isVerifiedUser() && existing().ownerId == request.auth.uid;
+
+      match /secrets/{secretDocId} {
+        allow get: if isValidId(portalId) && secretDocId == 'config' && isVerifiedUser() && existing().ownerId == request.auth.uid;
+        allow list: if false;
+        allow create: if isValidId(portalId) && secretDocId == 'config' && isVerifiedUser() &&
+          isValidPortalSecret(incoming(), portalId) &&
+          exists(/databases/$(database)/documents/feedbackPortals/$(portalId)) &&
+          get(/databases/$(database)/documents/feedbackPortals/$(portalId)).data.ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(portalId) && secretDocId == 'config' && isVerifiedUser() &&
+          isValidPortalSecret(incoming(), portalId) &&
+          existing().ownerId == request.auth.uid &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().portalId == existing().portalId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['accessCode', 'updatedAt']);
+        allow delete: if isValidId(portalId) && secretDocId == 'config' && isVerifiedUser() && existing().ownerId == request.auth.uid;
+      }
+
+      match /submissions/{submissionId} {
+        allow get: if isValidId(portalId) && isValidId(submissionId) && isVerifiedUser() &&
+          exists(/databases/$(database)/documents/feedbackPortals/$(portalId)) &&
+          get(/databases/$(database)/documents/feedbackPortals/$(portalId)).data.ownerId == request.auth.uid;
+        allow list: if isValidId(portalId) && isVerifiedUser() &&
+          exists(/databases/$(database)/documents/feedbackPortals/$(portalId)) &&
+          get(/databases/$(database)/documents/feedbackPortals/$(portalId)).data.ownerId == request.auth.uid;
+        allow create: if isValidId(portalId) && isValidId(submissionId) &&
+          isValidClientSubmission(incoming(), portalId) &&
+          incoming().imported == false &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/feedbackPortals/$(portalId)) &&
+          get(/databases/$(database)/documents/feedbackPortals/$(portalId)).data.active == true &&
+          get(/databases/$(database)/documents/feedbackPortals/$(portalId)).data.projectId == incoming().projectId &&
+          exists(/databases/$(database)/documents/feedbackPortals/$(portalId)/secrets/config) &&
+          get(/databases/$(database)/documents/feedbackPortals/$(portalId)/secrets/config).data.accessCode == incoming().accessCode;
+        allow update: if isValidId(portalId) && isValidId(submissionId) && isVerifiedUser() &&
+          isValidClientSubmission(incoming(), portalId) &&
+          exists(/databases/$(database)/documents/feedbackPortals/$(portalId)) &&
+          get(/databases/$(database)/documents/feedbackPortals/$(portalId)).data.ownerId == request.auth.uid &&
+          incoming().portalId == existing().portalId &&
+          incoming().projectId == existing().projectId &&
+          incoming().accessCode == existing().accessCode &&
+          incoming().rawFeedback == existing().rawFeedback &&
+          incoming().contentHash == existing().contentHash &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['imported']);
+        allow delete: if false;
+      }
+    }
+  }
+}

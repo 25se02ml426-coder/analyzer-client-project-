@@ -1,0 +1,6 @@
+{
+  "name": "BriefReady",
+  "description": "AI Project Understanding & Management Platform helping freelancers turn unclear client requests into structured plans, track feedback, and govern scope changes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

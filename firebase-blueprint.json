@@ -1,0 +1,588 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated freelancer or team workspace profile and preferences.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "role": {
+          "type": "string",
+          "enum": ["freelancer"]
+        },
+        "companyName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "defaultCurrency": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "defaultHourlyRate": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "email", "role", "createdAt", "updatedAt"]
+    },
+    "Project": {
+      "title": "Project",
+      "description": "A client project brief, extracted requirements, workflow plan, and status owned by a freelancer.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "clientName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "sourceChannel": {
+          "type": "string",
+          "enum": ["Fiverr", "Email", "Upwork", "Document", "Other"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Draft", "In Review", "Approved", "Active", "Scope Change Pending", "Completed"]
+        },
+        "originalRequest": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40000
+        },
+        "uploadedFileName": {
+          "type": "string",
+          "maxLength": 255
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 5000
+        },
+        "budgetSummary": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "timelineSummary": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "currentScopeVersion": {
+          "type": "integer"
+        },
+        "pendingQuestionsCount": {
+          "type": "integer"
+        },
+        "unresolvedFeedbackCount": {
+          "type": "integer"
+        },
+        "deliverablesCount": {
+          "type": "integer"
+        },
+        "confirmedRequirements": {
+          "type": "array"
+        },
+        "unclearRequirements": {
+          "type": "array"
+        },
+        "missingInformation": {
+          "type": "array"
+        },
+        "contradictions": {
+          "type": "array"
+        },
+        "clarificationQuestions": {
+          "type": "array"
+        },
+        "deliverables": {
+          "type": "array"
+        },
+        "responsibilities": {
+          "type": "array"
+        },
+        "acceptanceCriteria": {
+          "type": "array"
+        },
+        "taskStats": {
+          "type": "object"
+        },
+        "workflowPlan": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "clientName",
+        "sourceChannel",
+        "status",
+        "originalRequest",
+        "summary",
+        "budgetSummary",
+        "timelineSummary",
+        "currentScopeVersion",
+        "pendingQuestionsCount",
+        "unresolvedFeedbackCount",
+        "deliverablesCount",
+        "confirmedRequirements",
+        "unclearRequirements",
+        "missingInformation",
+        "contradictions",
+        "clarificationQuestions",
+        "deliverables",
+        "responsibilities",
+        "workflowPlan",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ProjectTask": {
+      "title": "ProjectTask",
+      "description": "Actionable task within a project's workflow plan.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "phase": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Todo", "In Progress", "Waiting for Client", "Blocked", "Done"]
+        },
+        "source": {
+          "type": "string",
+          "enum": ["Client Confirmed", "AI Suggested", "Scope Change Approved", "Manual"]
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["Low", "Medium", "High"]
+        },
+        "dependencyNote": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "subtasks": {
+          "type": "array"
+        },
+        "requiredInputs": {
+          "type": "array"
+        },
+        "dependsOnTaskIds": {
+          "type": "array"
+        },
+        "estimatedDays": {
+          "type": "number"
+        },
+        "durationNote": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "startDayOffset": {
+          "type": "integer"
+        },
+        "assigneeRole": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "acceptanceCriteria": {
+          "type": "array"
+        },
+        "approvalRequired": {
+          "type": "boolean"
+        },
+        "clientApprovalStatus": {
+          "type": "string",
+          "enum": ["Not Required", "Pending Client Approval", "Approved"]
+        },
+        "waitingForClientReason": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "blockerReason": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "relatedRequirementText": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "projectId", "title", "description", "phase", "status", "source", "priority", "createdAt", "updatedAt"]
+    },
+    "FeedbackItem": {
+      "title": "FeedbackItem",
+      "description": "Client feedback submission, AI scope classification, impact analysis, and approval decision.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "rawFeedback": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000
+        },
+        "contentHash": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128
+        },
+        "submissionMethod": {
+          "type": "string",
+          "enum": ["Freelancer Paste", "Document Upload", "Client Portal Link"]
+        },
+        "submittedByLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "classification": {
+          "type": "string",
+          "enum": ["Pending Analysis", "Bug", "In-scope Revision", "New Feature", "Clarification", "Contradiction", "Duplicate"]
+        },
+        "approvalStatus": {
+          "type": "string",
+          "enum": ["Pending Review", "Approved In-Scope", "Approved Scope Change", "Declined", "Needs Client Reply"]
+        },
+        "scopeImpactDetected": {
+          "type": "boolean"
+        },
+        "analysis": {
+          "type": "object"
+        },
+        "decisionNote": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "resultingScopeVersion": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "projectId",
+        "rawFeedback",
+        "contentHash",
+        "submissionMethod",
+        "submittedByLabel",
+        "classification",
+        "approvalStatus",
+        "scopeImpactDetected",
+        "analysis",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ScopeVersion": {
+      "title": "ScopeVersion",
+      "description": "Immutable historical snapshot of an approved project scope version.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "versionNumber": {
+          "type": "integer"
+        },
+        "changeSummary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "approvedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "snapshot": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "projectId", "versionNumber", "changeSummary", "reason", "approvedBy", "snapshot", "createdAt"]
+    },
+    "ActivityRecord": {
+      "title": "ActivityRecord",
+      "description": "Auditable history entry for project actions, approvals, and scope events.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "projectTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "actionType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "projectId", "projectTitle", "actionType", "summary", "createdAt"]
+    },
+    "FeedbackPortal": {
+      "title": "FeedbackPortal",
+      "description": "Access-controlled client feedback portal configuration with passcode protection.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "projectTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "clientName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "approvedSummary": {
+          "type": "string",
+          "maxLength": 3000
+        },
+        "deliverablesList": {
+          "type": "array"
+        },
+        "accessCode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9]+$"
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "projectId", "projectTitle", "clientName", "approvedSummary", "deliverablesList", "accessCode", "active", "createdAt", "updatedAt"]
+    },
+    "ClientSubmission": {
+      "title": "ClientSubmission",
+      "description": "Feedback submitted by an external client through an access-controlled feedback portal link.",
+      "type": "object",
+      "properties": {
+        "portalId": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "accessCode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9]+$"
+        },
+        "clientLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "rawFeedback": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000
+        },
+        "contentHash": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128
+        },
+        "imported": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["portalId", "projectId", "accessCode", "clientLabel", "rawFeedback", "contentHash", "imported", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private freelancer user profile and workspace defaults."
+    },
+    "/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/Project" },
+      "description": "Projects owned by a specific authenticated freelancer."
+    },
+    "/projects/{projectId}/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/ProjectTask" },
+      "description": "Workflow tasks belonging to a project."
+    },
+    "/projects/{projectId}/feedback/{feedbackId}": {
+      "schema": { "$ref": "#/entities/FeedbackItem" },
+      "description": "Feedback submissions and Gemini scope analyses for a project."
+    },
+    "/projects/{projectId}/scopeVersions/{versionId}": {
+      "schema": { "$ref": "#/entities/ScopeVersion" },
+      "description": "Immutable approved scope snapshots preserving project history."
+    },
+    "/projects/{projectId}/activity/{activityId}": {
+      "schema": { "$ref": "#/entities/ActivityRecord" },
+      "description": "Auditable activity log entries for a project."
+    },
+    "/feedbackPortals/{portalId}": {
+      "schema": { "$ref": "#/entities/FeedbackPortal" },
+      "description": "Access-controlled client feedback links with passcode protection."
+    },
+    "/feedbackPortals/{portalId}/submissions/{submissionId}": {
+      "schema": { "$ref": "#/entities/ClientSubmission" },
+      "description": "External client feedback submissions verified against the portal accessCode."
+    }
+  }
+}
