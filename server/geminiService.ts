@@ -6,11 +6,16 @@ import type {
   AssistantResponse,
   ChatTurn,
   FeedbackAnalysis,
+  FeedbackItem,
+  GroundingStatus,
   NextActionRecommendation,
   Project,
+  ProjectPlanDocumentSpec,
   ProjectTask,
+  ScopeVersion,
   SuggestedTaskInput,
   TaskStatus,
+  UiMockupArchetype,
 } from '../src/types/project.ts';
 
 function safeParseJson<T = any>(raw: string, contextLabel: string): T {
@@ -31,8 +36,26 @@ function safeParseJson<T = any>(raw: string, contextLabel: string): T {
   }
 }
 
-function getGeminiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
+export function getConfiguredGeminiApiKey(): string {
+  const primary = (process.env.GEMINI_API_KEY || '').trim();
+  if (primary && !primary.startsWith('__AI')) {
+    return primary;
+  }
+  const alternate = [
+    process.env.Gemini,
+    process.env.GEMINI,
+    process.env.GOOGLE_API_KEY,
+    process.env.GEMINI_KEY,
+    process.env.API_KEY,
+  ]
+    .map((v) => (v || '').trim())
+    .find((v) => v.length > 0 && !v.startsWith('__AI'));
+
+  return alternate || primary;
+}
+
+export function getGeminiClient(): GoogleGenAI {
+  const apiKey = getConfiguredGeminiApiKey();
   if (!apiKey) {
     throw new Error(
       'GEMINI_API_KEY is not configured. Please add your Gemini API key in Settings > Secrets.'
@@ -84,7 +107,7 @@ export async function generateContentWithRetry(
   params: Parameters<GoogleGenAI['models']['generateContent']>[0],
   maxAttempts = 3
 ) {
-  const currentKey = process.env.GEMINI_API_KEY || '';
+  const currentKey = getConfiguredGeminiApiKey();
   if (currentKey !== lastObservedApiKey) {
     lastObservedApiKey = currentKey;
     primaryQuotaCooldownUntil = 0;
@@ -1584,3 +1607,858 @@ SUPPORTED ACTIONS ALLOWLIST (choose one in actionType):
     action,
   };
 }
+
+function sanitizeGroundingStatus(val: unknown): GroundingStatus {
+  const s = String(val || '');
+  if (s === 'Client Confirmed') return 'Client Confirmed';
+  if (s === 'Pending Clarification') return 'Pending Clarification';
+  return 'AI Proposed / Assumption';
+}
+
+function sanitizeArchetype(val: unknown, fallbackIdx: number): UiMockupArchetype {
+  const allowed: UiMockupArchetype[] = [
+    'dashboard',
+    'workspace',
+    'form',
+    'table',
+    'customer_portal',
+    'analytics',
+  ];
+  const s = String(val || '') as UiMockupArchetype;
+  if (allowed.includes(s)) return s;
+  return allowed[fallbackIdx % allowed.length];
+}
+
+export async function generateComprehensiveProjectPlan(input: {
+  project: Project;
+  tasks: ProjectTask[];
+  feedback?: FeedbackItem[];
+  scopeVersions?: ScopeVersion[];
+}): Promise<ProjectPlanDocumentSpec> {
+  const ai = getGeminiClient();
+  const { project, tasks, feedback = [], scopeVersions = [] } = input;
+
+  const contextPayload = {
+    project: {
+      id: project.id,
+      title: project.title,
+      clientName: project.clientName,
+      sourceChannel: project.sourceChannel,
+      status: project.status,
+      currentScopeVersion: project.currentScopeVersion,
+      budgetSummary: project.budgetSummary,
+      timelineSummary: project.timelineSummary,
+      originalRequest: project.originalRequest.slice(0, 14000),
+      uploadedFileName: project.uploadedFileName || '',
+      summary: project.summary,
+      confirmedRequirements: project.confirmedRequirements,
+      unclearRequirements: project.unclearRequirements,
+      missingInformation: project.missingInformation,
+      contradictions: project.contradictions,
+      clarificationQuestions: project.clarificationQuestions,
+      deliverables: project.deliverables,
+      responsibilities: project.responsibilities,
+      acceptanceCriteria: project.acceptanceCriteria || [],
+      workflowPlan: project.workflowPlan,
+    },
+    tasks: tasks.slice(0, 40).map((t) => ({
+      title: t.title,
+      phase: t.phase,
+      status: t.status,
+      priority: t.priority,
+      source: t.source,
+      estimatedDays: t.estimatedDays,
+      assigneeRole: t.assigneeRole,
+      requiredInputs: t.requiredInputs || [],
+      acceptanceCriteria: (t.acceptanceCriteria || []).map((a) => a.text),
+    })),
+    approvedOrPendingFeedback: feedback.slice(0, 20).map((f) => ({
+      classification: f.classification,
+      approvalStatus: f.approvalStatus,
+      scopeImpactDetected: f.scopeImpactDetected,
+      rawFeedback: f.rawFeedback.slice(0, 800),
+    })),
+    scopeVersionsCount: scopeVersions.length,
+  };
+
+  const response = await generateContentWithRetry(ai, {
+    model: 'gemini-4-hydrogen',
+    contents: `Analyze this saved BriefReady client project record and generate a complete, consultancy-grade Software Development Project Plan covering Sections A through L:\n${JSON.stringify(contextPayload, null, 2)}`,
+    config: {
+      thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
+      systemInstruction: `You are a Senior Business Analyst, Software Architect, Project Manager, and Professional UI/UX Designer preparing a formal, client-specific Software Consultancy Project Plan PDF.
+
+STRICT ACCURACY RULES (MANDATORY):
+1. Never invent client requirements, budgets, deadlines, policies, or third-party integrations not present in the client's brief.
+2. Clearly distinguish confirmed facts from assumptions/recommendations using groundingStatus: "Client Confirmed", "AI Proposed / Assumption", or "Pending Clarification".
+3. Mark missing information explicitly as "Pending Clarification" and explain its concrete project impact.
+4. Do not present AI-proposed features or deliverables as client-approved features.
+5. Do not assume payment gateways, SMS/email providers, ERP/CRM integrations, or business policies without evidence in the request; if unconfirmed, label them "Pending Clarification" or "AI Proposed / Assumption".
+6. Every section MUST be tailored specifically to the client's actual industry, business domain, users, and requirements — ZERO generic filler.
+7. If essential information (budget, deadline, hosting, compliance, target metrics) is unavailable, explicitly state "To be confirmed / Pending clarification".
+
+SECTION REQUIREMENTS:
+- Section A (Project Overview): projectName, clientName, clientBusinessAndIndustry, businessBackground, mainProblem, projectObjective, proposedSolution, budgetSummary, timelineSummary.
+- Section B (Client Requirement Analysis): 5 to 14 rows preserving the client's original wording in originalRequirement, plus interpretedRequirement, expectedFunctionality, priority ("High"|"Medium"|"Low"), implementationApproach, groundingStatus, and evidenceQuote.
+- Section C (Missing Information & Clarification): cover missing requirements, ambiguous statements, conflicting info, unclear business rules, and questions required before development, each with concrete projectImpact.
+- Section D (Risk Analysis): 4 to 8 realistic risks spanning Inconsistent Data, Undefined Business Policy, Technical Limitation, Security Concern, and Integration Dependency, each with severity, likelihood, impactDescription, and practical mitigationStrategy.
+- Section E (Functional Requirements): 4 to 10 major features explained individually (featureName, purpose, targetUsers, howItWorks, inputs, outputs, dependencies, groundingStatus).
+- Section F (Complete System Workflow): stepByStepFlow (6 to 10 steps) + diagramNodes (6 to 10 nodes across lanes "Users", "Frontend", "Backend", "Database", "External Services") + diagramEdges showing data movement end-to-end.
+- Section G (UI/UX Design): designPrinciples (3 to 5 domain-tailored principles) + screens array covering ALL 6 archetypes in order (do NOT include a Login or Registration screen):
+  1) "dashboard" (Main Dashboard)
+  2) "workspace" (Main Application Screen)
+  3) "form" (Forms & Input Section)
+  4) "table" (Data Tables & Management Screen)
+  5) "customer_portal" (Customer-Facing Screen — set included=true if client requirements involve external customers/clients/buyers/users, else included=false with clear inclusionReason)
+  6) "analytics" (Reports & Analytics — set included=true if reporting/KPIs/analytics are needed or requested, else included=false with clear inclusionReason)
+  For EVERY screen, provide realistic domain-specific navItems (4-6), primaryActionLabel, secondaryActionLabel, kpis (3-4 when dashboard/analytics), formFields (4-6 when form/customer_portal), tableColumns (4-5) & tableSampleRows (3-4 realistic domain rows when table/workspace/dashboard), chartTitle & chartSeriesLabels (when dashboard/analytics), and 3-5 detailed interactions explaining exact buttons/elements and what happens on user interaction.
+- Section H (Database Design): dataFlowSummary + 4 to 8 domain-specific entities with fields (name, type, keyType: "PK"|"FK"|"None", constraints) + relationships ("1:1"|"1:N"|"M:N").
+- Section I (Technical Architecture): tailored recommendations & rationale for frontend, backend, database, apisAndIntegrations, authentication, and hostingAndDeployment (no unnecessary tech; mark unconfirmed choices as "AI Proposed / Assumption").
+- Section J (Development Roadmap): EXACTLY 7 phases:
+  Phase 1: Requirement confirmation
+  Phase 2: UI/UX design
+  Phase 3: Database and backend development
+  Phase 4: Frontend development
+  Phase 5: Integration
+  Phase 6: Testing
+  Phase 7: Deployment
+  Each with objective, keyActivities (3-5), expectedOutput, estimatedTimelineNote, and dependencies.
+- Section K (Testing & QA): specific checklists for functionalTesting, userAcceptanceTesting, securityTesting, dataValidation, and workflowTesting tailored to the project.
+- Section L (Final Deliverables): list of concrete deliverables separating "Client Confirmed" from "AI Proposed / Assumption" with acceptanceCondition.`,
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          accuracyNotice: { type: Type.STRING },
+          sectionAOverview: {
+            type: Type.OBJECT,
+            properties: {
+              projectName: { type: Type.STRING },
+              clientName: { type: Type.STRING },
+              clientBusinessAndIndustry: { type: Type.STRING },
+              businessBackground: { type: Type.STRING },
+              mainProblem: { type: Type.STRING },
+              projectObjective: { type: Type.STRING },
+              proposedSolution: { type: Type.STRING },
+              budgetSummary: { type: Type.STRING },
+              timelineSummary: { type: Type.STRING },
+            },
+            required: [
+              'projectName',
+              'clientName',
+              'clientBusinessAndIndustry',
+              'businessBackground',
+              'mainProblem',
+              'projectObjective',
+              'proposedSolution',
+              'budgetSummary',
+              'timelineSummary',
+            ],
+          },
+          sectionBRequirements: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                originalRequirement: { type: Type.STRING },
+                interpretedRequirement: { type: Type.STRING },
+                expectedFunctionality: { type: Type.STRING },
+                priority: { type: Type.STRING },
+                implementationApproach: { type: Type.STRING },
+                groundingStatus: { type: Type.STRING },
+                evidenceQuote: { type: Type.STRING },
+              },
+              required: [
+                'originalRequirement',
+                'interpretedRequirement',
+                'expectedFunctionality',
+                'priority',
+                'implementationApproach',
+                'groundingStatus',
+              ],
+            },
+          },
+          sectionCMissingAndClarifications: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                category: { type: Type.STRING },
+                issue: { type: Type.STRING },
+                projectImpact: { type: Type.STRING },
+                clarificationQuestion: { type: Type.STRING },
+                status: { type: Type.STRING },
+                resolutionAnswer: { type: Type.STRING },
+              },
+              required: ['category', 'issue', 'projectImpact', 'clarificationQuestion', 'status'],
+            },
+          },
+          sectionDRiskAnalysis: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                category: { type: Type.STRING },
+                riskTitle: { type: Type.STRING },
+                severity: { type: Type.STRING },
+                likelihood: { type: Type.STRING },
+                impactDescription: { type: Type.STRING },
+                mitigationStrategy: { type: Type.STRING },
+              },
+              required: [
+                'category',
+                'riskTitle',
+                'severity',
+                'likelihood',
+                'impactDescription',
+                'mitigationStrategy',
+              ],
+            },
+          },
+          sectionEFunctionalRequirements: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                featureName: { type: Type.STRING },
+                purpose: { type: Type.STRING },
+                targetUsers: { type: Type.STRING },
+                howItWorks: { type: Type.STRING },
+                inputs: { type: Type.ARRAY, items: { type: Type.STRING } },
+                outputs: { type: Type.ARRAY, items: { type: Type.STRING } },
+                dependencies: { type: Type.ARRAY, items: { type: Type.STRING } },
+                groundingStatus: { type: Type.STRING },
+              },
+              required: [
+                'featureName',
+                'purpose',
+                'targetUsers',
+                'howItWorks',
+                'inputs',
+                'outputs',
+                'dependencies',
+                'groundingStatus',
+              ],
+            },
+          },
+          sectionFSystemWorkflow: {
+            type: Type.OBJECT,
+            properties: {
+              summary: { type: Type.STRING },
+              stepByStepFlow: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    stepNumber: { type: Type.INTEGER },
+                    actorOrLayer: { type: Type.STRING },
+                    action: { type: Type.STRING },
+                    dataMoved: { type: Type.STRING },
+                  },
+                  required: ['stepNumber', 'actorOrLayer', 'action', 'dataMoved'],
+                },
+              },
+              diagramNodes: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    id: { type: Type.STRING },
+                    label: { type: Type.STRING },
+                    lane: { type: Type.STRING },
+                    note: { type: Type.STRING },
+                    groundingStatus: { type: Type.STRING },
+                  },
+                  required: ['id', 'label', 'lane'],
+                },
+              },
+              diagramEdges: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    fromId: { type: Type.STRING },
+                    toId: { type: Type.STRING },
+                    label: { type: Type.STRING },
+                  },
+                  required: ['fromId', 'toId', 'label'],
+                },
+              },
+            },
+            required: ['summary', 'stepByStepFlow', 'diagramNodes', 'diagramEdges'],
+          },
+          sectionGUiUxDesign: {
+            type: Type.OBJECT,
+            properties: {
+              designPrinciples: { type: Type.ARRAY, items: { type: Type.STRING } },
+              screens: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    screenNumber: { type: Type.INTEGER },
+                    title: { type: Type.STRING },
+                    archetype: { type: Type.STRING },
+                    included: { type: Type.BOOLEAN },
+                    inclusionReason: { type: Type.STRING },
+                    purpose: { type: Type.STRING },
+                    targetUsers: { type: Type.STRING },
+                    groundingStatus: { type: Type.STRING },
+                    layoutSummary: { type: Type.STRING },
+                    navItems: { type: Type.ARRAY, items: { type: Type.STRING } },
+                    primaryActionLabel: { type: Type.STRING },
+                    secondaryActionLabel: { type: Type.STRING },
+                    kpis: {
+                      type: Type.ARRAY,
+                      items: {
+                        type: Type.OBJECT,
+                        properties: {
+                          label: { type: Type.STRING },
+                          value: { type: Type.STRING },
+                          note: { type: Type.STRING },
+                        },
+                        required: ['label', 'value'],
+                      },
+                    },
+                    formFields: {
+                      type: Type.ARRAY,
+                      items: {
+                        type: Type.OBJECT,
+                        properties: {
+                          label: { type: Type.STRING },
+                          fieldType: { type: Type.STRING },
+                          placeholder: { type: Type.STRING },
+                          required: { type: Type.BOOLEAN },
+                        },
+                        required: ['label', 'fieldType', 'placeholder'],
+                      },
+                    },
+                    tableColumns: { type: Type.ARRAY, items: { type: Type.STRING } },
+                    tableSampleRows: {
+                      type: Type.ARRAY,
+                      items: { type: Type.ARRAY, items: { type: Type.STRING } },
+                    },
+                    chartTitle: { type: Type.STRING },
+                    chartSeriesLabels: { type: Type.ARRAY, items: { type: Type.STRING } },
+                    highlights: { type: Type.ARRAY, items: { type: Type.STRING } },
+                    interactions: {
+                      type: Type.ARRAY,
+                      items: {
+                        type: Type.OBJECT,
+                        properties: {
+                          element: { type: Type.STRING },
+                          actionType: { type: Type.STRING },
+                          behavior: { type: Type.STRING },
+                        },
+                        required: ['element', 'actionType', 'behavior'],
+                      },
+                    },
+                  },
+                  required: [
+                    'screenNumber',
+                    'title',
+                    'archetype',
+                    'included',
+                    'inclusionReason',
+                    'purpose',
+                    'targetUsers',
+                    'groundingStatus',
+                    'layoutSummary',
+                    'navItems',
+                    'primaryActionLabel',
+                    'interactions',
+                  ],
+                },
+              },
+            },
+            required: ['designPrinciples', 'screens'],
+          },
+          sectionHDatabaseDesign: {
+            type: Type.OBJECT,
+            properties: {
+              dataFlowSummary: { type: Type.STRING },
+              entities: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    name: { type: Type.STRING },
+                    purpose: { type: Type.STRING },
+                    groundingStatus: { type: Type.STRING },
+                    fields: {
+                      type: Type.ARRAY,
+                      items: {
+                        type: Type.OBJECT,
+                        properties: {
+                          name: { type: Type.STRING },
+                          type: { type: Type.STRING },
+                          keyType: { type: Type.STRING },
+                          constraints: { type: Type.STRING },
+                        },
+                        required: ['name', 'type', 'keyType', 'constraints'],
+                      },
+                    },
+                  },
+                  required: ['name', 'purpose', 'groundingStatus', 'fields'],
+                },
+              },
+              relationships: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    fromEntity: { type: Type.STRING },
+                    toEntity: { type: Type.STRING },
+                    cardinality: { type: Type.STRING },
+                    description: { type: Type.STRING },
+                  },
+                  required: ['fromEntity', 'toEntity', 'cardinality', 'description'],
+                },
+              },
+            },
+            required: ['dataFlowSummary', 'entities', 'relationships'],
+          },
+          sectionITechnicalArchitecture: {
+            type: Type.OBJECT,
+            properties: {
+              frontend: {
+                type: Type.OBJECT,
+                properties: {
+                  recommendation: { type: Type.STRING },
+                  rationale: { type: Type.STRING },
+                  groundingStatus: { type: Type.STRING },
+                },
+                required: ['recommendation', 'rationale', 'groundingStatus'],
+              },
+              backend: {
+                type: Type.OBJECT,
+                properties: {
+                  recommendation: { type: Type.STRING },
+                  rationale: { type: Type.STRING },
+                  groundingStatus: { type: Type.STRING },
+                },
+                required: ['recommendation', 'rationale', 'groundingStatus'],
+              },
+              database: {
+                type: Type.OBJECT,
+                properties: {
+                  recommendation: { type: Type.STRING },
+                  rationale: { type: Type.STRING },
+                  groundingStatus: { type: Type.STRING },
+                },
+                required: ['recommendation', 'rationale', 'groundingStatus'],
+              },
+              apisAndIntegrations: {
+                type: Type.OBJECT,
+                properties: {
+                  recommendation: { type: Type.STRING },
+                  rationale: { type: Type.STRING },
+                  groundingStatus: { type: Type.STRING },
+                },
+                required: ['recommendation', 'rationale', 'groundingStatus'],
+              },
+              authentication: {
+                type: Type.OBJECT,
+                properties: {
+                  recommendation: { type: Type.STRING },
+                  rationale: { type: Type.STRING },
+                  groundingStatus: { type: Type.STRING },
+                },
+                required: ['recommendation', 'rationale', 'groundingStatus'],
+              },
+              hostingAndDeployment: {
+                type: Type.OBJECT,
+                properties: {
+                  recommendation: { type: Type.STRING },
+                  rationale: { type: Type.STRING },
+                  groundingStatus: { type: Type.STRING },
+                },
+                required: ['recommendation', 'rationale', 'groundingStatus'],
+              },
+            },
+            required: [
+              'frontend',
+              'backend',
+              'database',
+              'apisAndIntegrations',
+              'authentication',
+              'hostingAndDeployment',
+            ],
+          },
+          sectionJDevelopmentRoadmap: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                phaseNumber: { type: Type.INTEGER },
+                phaseName: { type: Type.STRING },
+                objective: { type: Type.STRING },
+                keyActivities: { type: Type.ARRAY, items: { type: Type.STRING } },
+                expectedOutput: { type: Type.STRING },
+                estimatedTimelineNote: { type: Type.STRING },
+                dependencies: { type: Type.STRING },
+              },
+              required: [
+                'phaseNumber',
+                'phaseName',
+                'objective',
+                'keyActivities',
+                'expectedOutput',
+                'estimatedTimelineNote',
+                'dependencies',
+              ],
+            },
+          },
+          sectionKTestingAndQa: {
+            type: Type.OBJECT,
+            properties: {
+              functionalTesting: { type: Type.ARRAY, items: { type: Type.STRING } },
+              userAcceptanceTesting: { type: Type.ARRAY, items: { type: Type.STRING } },
+              securityTesting: { type: Type.ARRAY, items: { type: Type.STRING } },
+              dataValidation: { type: Type.ARRAY, items: { type: Type.STRING } },
+              workflowTesting: { type: Type.ARRAY, items: { type: Type.STRING } },
+            },
+            required: [
+              'functionalTesting',
+              'userAcceptanceTesting',
+              'securityTesting',
+              'dataValidation',
+              'workflowTesting',
+            ],
+          },
+          sectionLFinalDeliverables: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                title: { type: Type.STRING },
+                description: { type: Type.STRING },
+                acceptanceCondition: { type: Type.STRING },
+                groundingStatus: { type: Type.STRING },
+              },
+              required: ['title', 'description', 'acceptanceCondition', 'groundingStatus'],
+            },
+          },
+        },
+        required: [
+          'accuracyNotice',
+          'sectionAOverview',
+          'sectionBRequirements',
+          'sectionCMissingAndClarifications',
+          'sectionDRiskAnalysis',
+          'sectionEFunctionalRequirements',
+          'sectionFSystemWorkflow',
+          'sectionGUiUxDesign',
+          'sectionHDatabaseDesign',
+          'sectionITechnicalArchitecture',
+          'sectionJDevelopmentRoadmap',
+          'sectionKTestingAndQa',
+          'sectionLFinalDeliverables',
+        ],
+      },
+    },
+  });
+
+  const parsed = safeParseJson(response.text ?? '', 'comprehensive project plan');
+
+  const validLanes = new Set(['Users', 'Frontend', 'Backend', 'Database', 'External Services']);
+  const ov = parsed.sectionAOverview || {};
+  const sw = parsed.sectionFSystemWorkflow || {};
+  const db = parsed.sectionHDatabaseDesign || {};
+  const arch = parsed.sectionITechnicalArchitecture || {};
+  const qa = parsed.sectionKTestingAndQa || {};
+
+  const sanitizeArchLayer = (layer: any, fallbackTitle: string) => ({
+    recommendation: String(layer?.recommendation || fallbackTitle).slice(0, 300),
+    rationale: String(layer?.rationale || 'Pending architecture confirmation.').slice(0, 700),
+    groundingStatus: sanitizeGroundingStatus(layer?.groundingStatus),
+  });
+
+  return {
+    generatedAt: new Date().toISOString(),
+    documentVersionLabel: `Scope v${project.currentScopeVersion} — Consultancy Project Plan`,
+    accuracyNotice: String(
+      parsed.accuracyNotice ||
+        'Client-confirmed requirements are strictly separated from AI proposals, architectural assumptions, and items pending clarification.'
+    ).slice(0, 600),
+    sectionAOverview: {
+      projectName: String(ov.projectName || project.title).slice(0, 200),
+      clientName: String(ov.clientName || project.clientName).slice(0, 120),
+      clientBusinessAndIndustry: String(
+        ov.clientBusinessAndIndustry || 'Client industry to be confirmed'
+      ).slice(0, 300),
+      businessBackground: String(ov.businessBackground || project.summary || 'To be confirmed').slice(
+        0,
+        1500
+      ),
+      mainProblem: String(ov.mainProblem || 'Core operational problem to be confirmed.').slice(0, 1200),
+      projectObjective: String(ov.projectObjective || project.summary || 'To be confirmed').slice(
+        0,
+        1200
+      ),
+      proposedSolution: String(
+        ov.proposedSolution || project.workflowPlan?.overview || 'Proposed software solution.'
+      ).slice(0, 1500),
+      budgetSummary: String(ov.budgetSummary || project.budgetSummary || 'To be confirmed').slice(
+        0,
+        300
+      ),
+      timelineSummary: String(
+        ov.timelineSummary || project.timelineSummary || 'To be confirmed'
+      ).slice(0, 300),
+    },
+    sectionBRequirements: (Array.isArray(parsed.sectionBRequirements)
+      ? parsed.sectionBRequirements
+      : []
+    )
+      .slice(0, 20)
+      .map((r: any, idx: number) => ({
+        id: `req_row_${idx + 1}`,
+        originalRequirement: String(r?.originalRequirement || '').slice(0, 400),
+        interpretedRequirement: String(r?.interpretedRequirement || '').slice(0, 450),
+        expectedFunctionality: String(r?.expectedFunctionality || '').slice(0, 450),
+        priority: r?.priority === 'High' || r?.priority === 'Low' ? r.priority : 'Medium',
+        implementationApproach: String(r?.implementationApproach || '').slice(0, 450),
+        groundingStatus: sanitizeGroundingStatus(r?.groundingStatus),
+        evidenceQuote: r?.evidenceQuote ? String(r.evidenceQuote).slice(0, 300) : undefined,
+      })),
+    sectionCMissingAndClarifications: (Array.isArray(parsed.sectionCMissingAndClarifications)
+      ? parsed.sectionCMissingAndClarifications
+      : []
+    )
+      .slice(0, 20)
+      .map((c: any, idx: number) => ({
+        id: `clar_${idx + 1}`,
+        category:
+          c?.category === 'Ambiguous Statement' ||
+          c?.category === 'Conflicting Information' ||
+          c?.category === 'Unclear Business Rule'
+            ? c.category
+            : 'Missing Requirement',
+        issue: String(c?.issue || '').slice(0, 400),
+        projectImpact: String(c?.projectImpact || '').slice(0, 450),
+        clarificationQuestion: String(c?.clarificationQuestion || '').slice(0, 450),
+        status: c?.status === 'Resolved' ? 'Resolved' : 'Pending Clarification',
+        resolutionAnswer: c?.resolutionAnswer ? String(c.resolutionAnswer).slice(0, 400) : undefined,
+      })),
+    sectionDRiskAnalysis: (Array.isArray(parsed.sectionDRiskAnalysis)
+      ? parsed.sectionDRiskAnalysis
+      : []
+    )
+      .slice(0, 12)
+      .map((rk: any, idx: number) => ({
+        id: `risk_${idx + 1}`,
+        category:
+          rk?.category === 'Undefined Business Policy' ||
+          rk?.category === 'Technical Limitation' ||
+          rk?.category === 'Security Concern' ||
+          rk?.category === 'Integration Dependency'
+            ? rk.category
+            : 'Inconsistent Data',
+        riskTitle: String(rk?.riskTitle || '').slice(0, 200),
+        severity: rk?.severity === 'High' || rk?.severity === 'Low' ? rk.severity : 'Medium',
+        likelihood: rk?.likelihood === 'High' || rk?.likelihood === 'Low' ? rk.likelihood : 'Medium',
+        impactDescription: String(rk?.impactDescription || '').slice(0, 450),
+        mitigationStrategy: String(rk?.mitigationStrategy || '').slice(0, 500),
+      })),
+    sectionEFunctionalRequirements: (Array.isArray(parsed.sectionEFunctionalRequirements)
+      ? parsed.sectionEFunctionalRequirements
+      : []
+    )
+      .slice(0, 14)
+      .map((f: any, idx: number) => ({
+        id: `feat_${idx + 1}`,
+        featureName: String(f?.featureName || `Feature ${idx + 1}`).slice(0, 180),
+        purpose: String(f?.purpose || '').slice(0, 450),
+        targetUsers: String(f?.targetUsers || 'Primary Users').slice(0, 200),
+        howItWorks: String(f?.howItWorks || '').slice(0, 700),
+        inputs: (Array.isArray(f?.inputs) ? f.inputs : []).slice(0, 8).map((x: any) => String(x).slice(0, 160)),
+        outputs: (Array.isArray(f?.outputs) ? f.outputs : []).slice(0, 8).map((x: any) => String(x).slice(0, 160)),
+        dependencies: (Array.isArray(f?.dependencies) ? f.dependencies : [])
+          .slice(0, 8)
+          .map((x: any) => String(x).slice(0, 160)),
+        groundingStatus: sanitizeGroundingStatus(f?.groundingStatus),
+      })),
+    sectionFSystemWorkflow: {
+      summary: String(sw.summary || 'End-to-end data and control flow across system tiers.').slice(0, 800),
+      stepByStepFlow: (Array.isArray(sw.stepByStepFlow) ? sw.stepByStepFlow : [])
+        .slice(0, 12)
+        .map((st: any, idx: number) => ({
+          stepNumber: Number(st?.stepNumber) || idx + 1,
+          actorOrLayer: String(st?.actorOrLayer || 'User').slice(0, 100),
+          action: String(st?.action || '').slice(0, 300),
+          dataMoved: String(st?.dataMoved || '').slice(0, 240),
+        })),
+      diagramNodes: (Array.isArray(sw.diagramNodes) ? sw.diagramNodes : [])
+        .slice(0, 12)
+        .map((n: any, idx: number) => ({
+          id: String(n?.id || `n${idx + 1}`).slice(0, 40),
+          label: String(n?.label || `Step ${idx + 1}`).slice(0, 80),
+          lane: validLanes.has(String(n?.lane))
+            ? (n.lane as ProjectPlanDocumentSpec['sectionFSystemWorkflow']['diagramNodes'][0]['lane'])
+            : 'Backend',
+          note: n?.note ? String(n.note).slice(0, 100) : undefined,
+          groundingStatus: sanitizeGroundingStatus(n?.groundingStatus),
+        })),
+      diagramEdges: (Array.isArray(sw.diagramEdges) ? sw.diagramEdges : [])
+        .slice(0, 16)
+        .map((e: any) => ({
+          fromId: String(e?.fromId || ''),
+          toId: String(e?.toId || ''),
+          label: String(e?.label || '').slice(0, 80),
+        })),
+    },
+    sectionGUiUxDesign: {
+      designPrinciples: (Array.isArray(parsed.sectionGUiUxDesign?.designPrinciples)
+        ? parsed.sectionGUiUxDesign.designPrinciples
+        : []
+      )
+        .slice(0, 6)
+        .map((p: any) => String(p).slice(0, 220)),
+      screens: (Array.isArray(parsed.sectionGUiUxDesign?.screens)
+        ? parsed.sectionGUiUxDesign.screens
+        : []
+      )
+        .filter((sc: any) => String(sc?.archetype || '').toLowerCase() !== 'auth')
+        .slice(0, 7)
+        .map((sc: any, idx: number) => ({
+          id: `screen_${idx + 1}`,
+          screenNumber: idx + 1,
+          title: String(sc?.title || `Screen ${idx + 1}`).slice(0, 140),
+          archetype: sanitizeArchetype(sc?.archetype, idx),
+          included: sc?.included !== false,
+          inclusionReason: String(sc?.inclusionReason || 'Required by project workflow.').slice(0, 300),
+          purpose: String(sc?.purpose || '').slice(0, 450),
+          targetUsers: String(sc?.targetUsers || 'Workspace Users').slice(0, 160),
+          groundingStatus: sanitizeGroundingStatus(sc?.groundingStatus),
+          layoutSummary: String(sc?.layoutSummary || '').slice(0, 450),
+          navItems: (Array.isArray(sc?.navItems) ? sc.navItems : [])
+            .slice(0, 7)
+            .map((x: any) => String(x).slice(0, 40)),
+          primaryActionLabel: String(sc?.primaryActionLabel || 'Save Changes').slice(0, 50),
+          secondaryActionLabel: sc?.secondaryActionLabel
+            ? String(sc.secondaryActionLabel).slice(0, 50)
+            : undefined,
+          kpis: (Array.isArray(sc?.kpis) ? sc.kpis : []).slice(0, 4).map((k: any) => ({
+            label: String(k?.label || '').slice(0, 45),
+            value: String(k?.value || '—').slice(0, 30),
+            note: k?.note ? String(k.note).slice(0, 50) : undefined,
+          })),
+          formFields: (Array.isArray(sc?.formFields) ? sc.formFields : []).slice(0, 8).map((f: any) => ({
+            label: String(f?.label || '').slice(0, 60),
+            fieldType: String(f?.fieldType || 'Text').slice(0, 30),
+            placeholder: String(f?.placeholder || '').slice(0, 70),
+            required: Boolean(f?.required),
+          })),
+          tableColumns: (Array.isArray(sc?.tableColumns) ? sc.tableColumns : [])
+            .slice(0, 6)
+            .map((c: any) => String(c).slice(0, 40)),
+          tableSampleRows: (Array.isArray(sc?.tableSampleRows) ? sc.tableSampleRows : [])
+            .slice(0, 5)
+            .map((row: any) =>
+              (Array.isArray(row) ? row : []).slice(0, 6).map((cell: any) => String(cell).slice(0, 45))
+            ),
+          chartTitle: sc?.chartTitle ? String(sc.chartTitle).slice(0, 80) : undefined,
+          chartSeriesLabels: (Array.isArray(sc?.chartSeriesLabels) ? sc.chartSeriesLabels : [])
+            .slice(0, 8)
+            .map((s: any) => String(s).slice(0, 24)),
+          highlights: (Array.isArray(sc?.highlights) ? sc.highlights : [])
+            .slice(0, 6)
+            .map((h: any) => String(h).slice(0, 120)),
+          interactions: (Array.isArray(sc?.interactions) ? sc.interactions : [])
+            .slice(0, 7)
+            .map((it: any) => ({
+              element: String(it?.element || 'Action').slice(0, 80),
+              actionType:
+                it?.actionType === 'Form' ||
+                it?.actionType === 'Filter' ||
+                it?.actionType === 'Table Row' ||
+                it?.actionType === 'Navigation' ||
+                it?.actionType === 'Modal' ||
+                it?.actionType === 'Link'
+                  ? it.actionType
+                  : 'Button',
+              behavior: String(it?.behavior || '').slice(0, 320),
+            })),
+        })),
+    },
+    sectionHDatabaseDesign: {
+      dataFlowSummary: String(db.dataFlowSummary || 'Relational/document persistence flow across core entities.').slice(0, 700),
+      entities: (Array.isArray(db.entities) ? db.entities : []).slice(0, 9).map((ent: any) => ({
+        name: String(ent?.name || 'Entity').slice(0, 60),
+        purpose: String(ent?.purpose || '').slice(0, 260),
+        groundingStatus: sanitizeGroundingStatus(ent?.groundingStatus),
+        fields: (Array.isArray(ent?.fields) ? ent.fields : []).slice(0, 12).map((fld: any) => ({
+          name: String(fld?.name || 'id').slice(0, 50),
+          type: String(fld?.type || 'string').slice(0, 40),
+          keyType: fld?.keyType === 'PK' || fld?.keyType === 'FK' ? fld.keyType : 'None',
+          constraints: String(fld?.constraints || '').slice(0, 80),
+        })),
+      })),
+      relationships: (Array.isArray(db.relationships) ? db.relationships : [])
+        .slice(0, 14)
+        .map((rel: any) => ({
+          fromEntity: String(rel?.fromEntity || '').slice(0, 60),
+          toEntity: String(rel?.toEntity || '').slice(0, 60),
+          cardinality:
+            rel?.cardinality === '1:1' || rel?.cardinality === 'M:N' ? rel.cardinality : '1:N',
+          description: String(rel?.description || '').slice(0, 220),
+        })),
+    },
+    sectionITechnicalArchitecture: {
+      frontend: sanitizeArchLayer(arch.frontend, 'React + TypeScript SPA'),
+      backend: sanitizeArchLayer(arch.backend, 'REST API Service'),
+      database: sanitizeArchLayer(arch.database, 'Managed Cloud Database'),
+      apisAndIntegrations: sanitizeArchLayer(arch.apisAndIntegrations, 'Pending integration confirmation'),
+      authentication: sanitizeArchLayer(arch.authentication, 'Role-based Authentication'),
+      hostingAndDeployment: sanitizeArchLayer(arch.hostingAndDeployment, 'Managed Cloud Hosting'),
+    },
+    sectionJDevelopmentRoadmap: (Array.isArray(parsed.sectionJDevelopmentRoadmap)
+      ? parsed.sectionJDevelopmentRoadmap
+      : []
+    )
+      .slice(0, 8)
+      .map((ph: any, idx: number) => ({
+        phaseNumber: Number(ph?.phaseNumber) || idx + 1,
+        phaseName: String(ph?.phaseName || `Phase ${idx + 1}`).slice(0, 120),
+        objective: String(ph?.objective || '').slice(0, 350),
+        keyActivities: (Array.isArray(ph?.keyActivities) ? ph.keyActivities : [])
+          .slice(0, 6)
+          .map((a: any) => String(a).slice(0, 220)),
+        expectedOutput: String(ph?.expectedOutput || '').slice(0, 350),
+        estimatedTimelineNote: String(
+          ph?.estimatedTimelineNote || 'Pending timeline confirmation'
+        ).slice(0, 140),
+        dependencies: String(ph?.dependencies || 'None').slice(0, 200),
+      })),
+    sectionKTestingAndQa: {
+      functionalTesting: (Array.isArray(qa.functionalTesting) ? qa.functionalTesting : [])
+        .slice(0, 8)
+        .map((x: any) => String(x).slice(0, 240)),
+      userAcceptanceTesting: (Array.isArray(qa.userAcceptanceTesting) ? qa.userAcceptanceTesting : [])
+        .slice(0, 8)
+        .map((x: any) => String(x).slice(0, 240)),
+      securityTesting: (Array.isArray(qa.securityTesting) ? qa.securityTesting : [])
+        .slice(0, 8)
+        .map((x: any) => String(x).slice(0, 240)),
+      dataValidation: (Array.isArray(qa.dataValidation) ? qa.dataValidation : [])
+        .slice(0, 8)
+        .map((x: any) => String(x).slice(0, 240)),
+      workflowTesting: (Array.isArray(qa.workflowTesting) ? qa.workflowTesting : [])
+        .slice(0, 8)
+        .map((x: any) => String(x).slice(0, 240)),
+    },
+    sectionLFinalDeliverables: (Array.isArray(parsed.sectionLFinalDeliverables)
+      ? parsed.sectionLFinalDeliverables
+      : []
+    )
+      .slice(0, 16)
+      .map((d: any) => ({
+        title: String(d?.title || '').slice(0, 180),
+        description: String(d?.description || '').slice(0, 400),
+        acceptanceCondition: String(d?.acceptanceCondition || '').slice(0, 300),
+        groundingStatus: sanitizeGroundingStatus(d?.groundingStatus),
+      })),
+  };
+}
+

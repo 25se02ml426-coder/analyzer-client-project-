@@ -5,19 +5,29 @@ import type {
   FeedbackAnalysis,
   NextActionRecommendation,
   Project,
+  ProjectPlanDocumentSpec,
   ProjectTask,
   FeedbackItem,
+  ScopeVersion,
   SuggestedTaskInput,
 } from '../types/project';
 
 const DEFAULT_TIMEOUT_MS = 120000;
 
-async function getAuthToken(): Promise<string> {
+async function getOptionalAuthHeaders(extra?: Record<string, string>): Promise<Record<string, string>> {
+  const headers: Record<string, string> = { ...(extra || {}) };
   const user = auth.currentUser;
-  if (!user) {
-    throw new Error('You must be signed in to run AI analysis.');
+  if (user) {
+    try {
+      const token = await user.getIdToken();
+      if (token) {
+        headers.Authorization = `Bearer ${token}`;
+      }
+    } catch {
+      // Fall back to guest workspace request if no active Firebase session token is available
+    }
   }
-  return user.getIdToken();
+  return headers;
 }
 
 async function fetchWithTimeout(
@@ -42,6 +52,28 @@ async function fetchWithTimeout(
   }
 }
 
+async function readJsonResponse<T = any>(res: Response, fallbackMessage: string): Promise<T> {
+  const text = await res.text().catch(() => '');
+  let parsed: any = {};
+  if (text) {
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = {};
+    }
+  }
+
+  if (!res.ok) {
+    if (typeof parsed?.error === 'string' && parsed.error.trim()) {
+      throw new Error(parsed.error.trim());
+    }
+    const cleanText = text.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+    throw new Error(cleanText ? cleanText.slice(0, 260) : fallbackMessage);
+  }
+
+  return parsed as T;
+}
+
 export interface ProjectAnalysisApiResponse {
   title: string;
   clientName: string;
@@ -63,23 +95,17 @@ export interface ProjectAnalysisApiResponse {
 export async function uploadAndExtractDocument(
   file: File
 ): Promise<{ fileName: string; text: string; charCount: number }> {
-  const token = await getAuthToken();
+  const headers = await getOptionalAuthHeaders();
   const formData = new FormData();
   formData.append('file', file);
 
   const res = await fetchWithTimeout('/api/extract-document', {
     method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-    },
+    headers,
     body: formData,
   });
 
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data.error || 'Failed to extract document text.');
-  }
-  return data;
+  return readJsonResponse(res, 'Failed to extract document text.');
 }
 
 export async function analyzeProjectWithGemini(payload: {
@@ -87,20 +113,17 @@ export async function analyzeProjectWithGemini(payload: {
   clientName?: string;
   projectTitle?: string;
 }): Promise<ProjectAnalysisApiResponse> {
-  const token = await getAuthToken();
+  const headers = await getOptionalAuthHeaders({ 'Content-Type': 'application/json' });
   const res = await fetchWithTimeout('/api/ai/analyse-project', {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-    },
+    headers,
     body: JSON.stringify(payload),
   });
 
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data.error || 'Failed to analyse project request.');
-  }
+  const data = await readJsonResponse<ProjectAnalysisApiResponse>(
+    res,
+    'Failed to analyse project request.'
+  );
   if (
     !data ||
     typeof data.title !== 'string' ||
@@ -134,21 +157,14 @@ export async function analyzeFeedbackWithGemini(payload: {
   contentHash: string;
   analysis: FeedbackAnalysis;
 }> {
-  const token = await getAuthToken();
+  const headers = await getOptionalAuthHeaders({ 'Content-Type': 'application/json' });
   const res = await fetchWithTimeout('/api/ai/analyse-feedback', {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-    },
+    headers,
     body: JSON.stringify(payload),
   });
 
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data.error || 'Failed to analyse client feedback.');
-  }
-  return data;
+  return readJsonResponse(res, 'Failed to analyse client feedback.');
 }
 
 export interface GeneratedWorkflowApiResponse {
@@ -160,21 +176,14 @@ export async function generateWorkflowWithGemini(payload: {
   project: Project;
   existingTasks: ProjectTask[];
 }): Promise<GeneratedWorkflowApiResponse> {
-  const token = await getAuthToken();
+  const headers = await getOptionalAuthHeaders({ 'Content-Type': 'application/json' });
   const res = await fetchWithTimeout('/api/ai/generate-workflow', {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-    },
+    headers,
     body: JSON.stringify(payload),
   });
 
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data.error || 'Failed to generate execution plan.');
-  }
-  return data;
+  return readJsonResponse(res, 'Failed to generate execution plan.');
 }
 
 export async function fetchNextActionsWithGemini(payload: {
@@ -182,20 +191,17 @@ export async function fetchNextActionsWithGemini(payload: {
   tasks: ProjectTask[];
   feedback: FeedbackItem[];
 }): Promise<NextActionRecommendation[]> {
-  const token = await getAuthToken();
+  const headers = await getOptionalAuthHeaders({ 'Content-Type': 'application/json' });
   const res = await fetchWithTimeout('/api/ai/next-actions', {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-    },
+    headers,
     body: JSON.stringify(payload),
   });
 
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data.error || 'Failed to generate next action recommendations.');
-  }
+  const data = await readJsonResponse<{ recommendations?: NextActionRecommendation[] }>(
+    res,
+    'Failed to generate next action recommendations.'
+  );
   return Array.isArray(data.recommendations) ? data.recommendations : [];
 }
 
@@ -219,19 +225,35 @@ export async function sendAssistantMessage(payload: {
     feedback: FeedbackItem[];
   } | null;
 }): Promise<AssistantResponse> {
-  const token = await getAuthToken();
+  const headers = await getOptionalAuthHeaders({ 'Content-Type': 'application/json' });
   const res = await fetchWithTimeout('/api/ai/assistant', {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-    },
+    headers,
     body: JSON.stringify(payload),
   });
 
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data.error || 'AI Assistant could not process your request.');
-  }
-  return data;
+  return readJsonResponse(res, 'AI Assistant could not process your request.');
+}
+
+export async function generateProjectPlanBlueprint(payload: {
+  project: Project;
+  tasks: ProjectTask[];
+  feedback?: FeedbackItem[];
+  scopeVersions?: ScopeVersion[];
+}): Promise<ProjectPlanDocumentSpec> {
+  const headers = await getOptionalAuthHeaders({ 'Content-Type': 'application/json' });
+  const res = await fetchWithTimeout(
+    '/api/ai/generate-project-plan',
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+    },
+    180000
+  );
+
+  return readJsonResponse<ProjectPlanDocumentSpec>(
+    res,
+    'Failed to generate complete project plan blueprint.'
+  );
 }

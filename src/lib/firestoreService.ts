@@ -13,10 +13,42 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import type { User } from 'firebase/auth';
-import { db, handleFirestoreError, OperationType } from './firebase';
+import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import type { ProjectAnalysisApiResponse } from './apiClient';
 import { computeTaskStats } from './workflowUtils';
+import {
+  applyLocalGeneratedWorkflowToProject,
+  approveLocalProjectWorkflowPlan,
+  createLocalAnalyzedFeedbackItem,
+  createLocalProjectFromAnalysis,
+  createLocalProjectTask,
+  deleteLocalProject,
+  deleteLocalProjectTask,
+  ensureLocalUserProfile,
+  getLocalProjectById,
+  getLocalPublicFeedbackPortal,
+  getOrCreateLocalFeedbackPortal,
+  GUEST_WORKSPACE_UID,
+  listLocalAllRecentActivity,
+  listLocalPendingPortalSubmissions,
+  listLocalProjectActivity,
+  listLocalProjectFeedback,
+  listLocalProjects,
+  listLocalProjectTasks,
+  listLocalScopeVersions,
+  markLocalPortalSubmissionImported,
+  reanalyseLocalExistingProject,
+  recordLocalFeedbackApprovalDecision,
+  submitLocalExternalClientFeedback,
+  toggleLocalFeedbackPortalActive,
+  updateLocalProjectRequirementsAndMeta,
+  updateLocalProjectTask,
+  updateLocalUserProfileSettings,
+} from './localWorkspaceStore';
+
+function useLocalStore(ownerId?: string): boolean {
+  return !auth.currentUser || ownerId === GUEST_WORKSPACE_UID;
+}
 import type {
   ActivityRecord,
   ClientApprovalStatus,
@@ -242,7 +274,18 @@ export async function syncProjectTaskStats(
   }
 }
 
-export async function ensureUserProfile(user: User): Promise<UserProfile> {
+export async function ensureUserProfile(user: {
+  uid: string;
+  displayName?: string | null;
+  email?: string | null;
+}): Promise<UserProfile> {
+  if (useLocalStore(user.uid)) {
+    return ensureLocalUserProfile(
+      user.uid,
+      user.displayName || 'Freelancer',
+      user.email || 'Instant Workspace'
+    );
+  }
   const path = `users/${user.uid}`;
   try {
     const ref = doc(db, 'users', user.uid);
@@ -301,6 +344,10 @@ export async function updateUserProfileSettings(
     defaultHourlyRate: number;
   }
 ): Promise<void> {
+  if (useLocalStore(uid)) {
+    updateLocalUserProfileSettings(uid, updates);
+    return;
+  }
   const path = `users/${uid}`;
   try {
     await updateDoc(doc(db, 'users', uid), {
@@ -316,6 +363,9 @@ export async function updateUserProfileSettings(
 }
 
 export async function listProjects(ownerId: string): Promise<Project[]> {
+  if (useLocalStore(ownerId)) {
+    return listLocalProjects(ownerId);
+  }
   const path = 'projects';
   try {
     const q = query(
@@ -334,6 +384,9 @@ export async function listProjects(ownerId: string): Promise<Project[]> {
 }
 
 export async function getProjectById(projectId: string): Promise<Project | null> {
+  if (useLocalStore()) {
+    return getLocalProjectById(projectId);
+  }
   const path = `projects/${projectId}`;
   try {
     const snap = await getDoc(doc(db, 'projects', projectId));
@@ -352,6 +405,9 @@ export async function createProjectFromAnalysis(params: {
   uploadedFileName?: string;
   analysis: ProjectAnalysisApiResponse;
 }): Promise<Project> {
+  if (useLocalStore(params.ownerId)) {
+    return createLocalProjectFromAnalysis(params);
+  }
   const projectId = generateSafeId('proj');
   const path = `projects/${projectId}`;
   try {
@@ -462,6 +518,9 @@ export async function reanalyseExistingProject(params: {
   preserveApprovedDeliverables?: boolean;
   reasonNote?: string;
 }): Promise<Project> {
+  if (useLocalStore(params.project.ownerId)) {
+    return reanalyseLocalExistingProject(params);
+  }
   const path = `projects/${params.project.id}`;
   try {
     const nextVersion = params.project.currentScopeVersion + 1;
@@ -577,6 +636,10 @@ export async function applyGeneratedWorkflowToProject(params: {
   suggestedTasks: SuggestedTaskInput[];
   replaceExistingTasks: boolean;
 }): Promise<void> {
+  if (useLocalStore(params.project.ownerId)) {
+    applyLocalGeneratedWorkflowToProject(params);
+    return;
+  }
   const path = `projects/${params.project.id}`;
   try {
     const existingTasks = await listProjectTasks(params.project.id, params.project.ownerId);
@@ -661,6 +724,10 @@ export async function updateProjectRequirementsAndMeta(
   >,
   activitySummary?: string
 ): Promise<void> {
+  if (useLocalStore(project.ownerId)) {
+    updateLocalProjectRequirementsAndMeta(project, updates, activitySummary);
+    return;
+  }
   const path = `projects/${project.id}`;
   try {
     const nextQuestions = updates.clarificationQuestions ?? project.clarificationQuestions;
@@ -705,6 +772,9 @@ export async function approveProjectWorkflowPlan(
   workflowPlan: Project['workflowPlan'],
   deliverables: Project['deliverables']
 ): Promise<number> {
+  if (useLocalStore(project.ownerId)) {
+    return approveLocalProjectWorkflowPlan(project, approverName, workflowPlan, deliverables);
+  }
   const path = `projects/${project.id}`;
   try {
     const nextVersion = project.currentScopeVersion + 1;
@@ -761,6 +831,10 @@ export async function approveProjectWorkflowPlan(
 }
 
 export async function deleteProject(projectId: string): Promise<void> {
+  if (useLocalStore()) {
+    deleteLocalProject(projectId);
+    return;
+  }
   const path = `projects/${projectId}`;
   try {
     await deleteDoc(doc(db, 'projects', projectId));
@@ -770,6 +844,9 @@ export async function deleteProject(projectId: string): Promise<void> {
 }
 
 export async function listProjectTasks(projectId: string, ownerId: string): Promise<ProjectTask[]> {
+  if (useLocalStore(ownerId)) {
+    return listLocalProjectTasks(projectId, ownerId);
+  }
   const path = `projects/${projectId}/tasks`;
   try {
     const q = query(
@@ -842,6 +919,9 @@ export async function createProjectTask(params: {
   notes?: string;
   relatedRequirementText?: string;
 }): Promise<ProjectTask> {
+  if (useLocalStore(params.ownerId)) {
+    return createLocalProjectTask(params);
+  }
   const taskId = generateSafeId('task');
   const path = `projects/${params.projectId}/tasks/${taskId}`;
   try {
@@ -959,6 +1039,10 @@ export async function updateProjectTask(
   }>,
   ownerId?: string
 ): Promise<void> {
+  if (useLocalStore(ownerId)) {
+    updateLocalProjectTask(projectId, taskId, updates);
+    return;
+  }
   const path = `projects/${projectId}/tasks/${taskId}`;
   try {
     const clean: Record<string, unknown> = { updatedAt: serverTimestamp() };
@@ -1011,6 +1095,10 @@ export async function deleteProjectTask(
   taskId: string,
   ownerId?: string
 ): Promise<void> {
+  if (useLocalStore(ownerId)) {
+    deleteLocalProjectTask(projectId, taskId);
+    return;
+  }
   const path = `projects/${projectId}/tasks/${taskId}`;
   try {
     await deleteDoc(doc(db, 'projects', projectId, 'tasks', taskId));
@@ -1023,6 +1111,9 @@ export async function deleteProjectTask(
 }
 
 export async function listProjectFeedback(projectId: string, ownerId: string): Promise<FeedbackItem[]> {
+  if (useLocalStore(ownerId)) {
+    return listLocalProjectFeedback(projectId, ownerId);
+  }
   const path = `projects/${projectId}/feedback`;
   try {
     const q = query(
@@ -1067,6 +1158,9 @@ export async function createAnalyzedFeedbackItem(params: {
   analysis: FeedbackAnalysis;
   currentUnresolvedCount: number;
 }): Promise<FeedbackItem> {
+  if (useLocalStore(params.project.ownerId)) {
+    return createLocalAnalyzedFeedbackItem(params);
+  }
   const feedbackId = generateSafeId('fb');
   const path = `projects/${params.project.id}/feedback/${feedbackId}`;
   try {
@@ -1140,6 +1234,9 @@ export async function recordFeedbackApprovalDecision(params: {
   approverName: string;
   remainingUnresolvedCount: number;
 }): Promise<{ newScopeVersion?: number }> {
+  if (useLocalStore(params.project.ownerId)) {
+    return recordLocalFeedbackApprovalDecision(params);
+  }
   const path = `projects/${params.project.id}/feedback/${params.feedback.id}`;
   try {
     const batch = writeBatch(db);
@@ -1251,6 +1348,9 @@ export async function recordFeedbackApprovalDecision(params: {
 }
 
 export async function listScopeVersions(projectId: string, ownerId: string): Promise<ScopeVersion[]> {
+  if (useLocalStore(ownerId)) {
+    return listLocalScopeVersions(projectId, ownerId);
+  }
   const path = `projects/${projectId}/scopeVersions`;
   try {
     const q = query(
@@ -1281,6 +1381,9 @@ export async function listScopeVersions(projectId: string, ownerId: string): Pro
 }
 
 export async function listProjectActivity(projectId: string, ownerId: string): Promise<ActivityRecord[]> {
+  if (useLocalStore(ownerId)) {
+    return listLocalProjectActivity(projectId, ownerId);
+  }
   const path = `projects/${projectId}/activity`;
   try {
     const q = query(
@@ -1313,6 +1416,9 @@ export async function listAllRecentActivity(
   projects: Project[],
   ownerId: string
 ): Promise<ActivityRecord[]> {
+  if (useLocalStore(ownerId)) {
+    return listLocalAllRecentActivity(projects, ownerId);
+  }
   const topProjects = projects.slice(0, 6);
   const lists = await Promise.all(topProjects.map((p) => listProjectActivity(p.id, ownerId)));
   return lists
@@ -1325,6 +1431,9 @@ export async function getOrCreateFeedbackPortal(
   project: Project,
   ownerId: string
 ): Promise<FeedbackPortal> {
+  if (useLocalStore(ownerId)) {
+    return getOrCreateLocalFeedbackPortal(project, ownerId);
+  }
   const path = 'feedbackPortals';
   try {
     const q = query(
@@ -1400,6 +1509,9 @@ export async function toggleFeedbackPortalActive(
   portalId: string,
   active: boolean
 ): Promise<void> {
+  if (useLocalStore() && toggleLocalFeedbackPortalActive(portalId, active)) {
+    return;
+  }
   const path = `feedbackPortals/${portalId}`;
   try {
     await updateDoc(doc(db, 'feedbackPortals', portalId), {
@@ -1412,6 +1524,8 @@ export async function toggleFeedbackPortalActive(
 }
 
 export async function getPublicFeedbackPortal(portalId: string): Promise<FeedbackPortal | null> {
+  const local = getLocalPublicFeedbackPortal(portalId);
+  if (local) return local;
   const path = `feedbackPortals/${portalId}`;
   try {
     const snap = await getDoc(doc(db, 'feedbackPortals', portalId));
@@ -1441,6 +1555,9 @@ export async function submitExternalClientFeedback(params: {
   clientLabel: string;
   rawFeedback: string;
 }): Promise<void> {
+  const handledLocally = await submitLocalExternalClientFeedback(params);
+  if (handledLocally) return;
+
   const subId = generateSafeId('sub');
   const path = `feedbackPortals/${params.portalId}/submissions/${subId}`;
   try {
@@ -1463,6 +1580,9 @@ export async function submitExternalClientFeedback(params: {
 export async function listPendingPortalSubmissions(
   portalId: string
 ): Promise<ClientSubmission[]> {
+  if (useLocalStore()) {
+    return listLocalPendingPortalSubmissions(portalId) || [];
+  }
   const path = `feedbackPortals/${portalId}/submissions`;
   try {
     const q = query(
@@ -1494,6 +1614,9 @@ export async function markPortalSubmissionImported(
   portalId: string,
   submissionId: string
 ): Promise<void> {
+  if (useLocalStore() && markLocalPortalSubmissionImported(portalId, submissionId)) {
+    return;
+  }
   const path = `feedbackPortals/${portalId}/submissions/${submissionId}`;
   try {
     await updateDoc(doc(db, 'feedbackPortals', portalId, 'submissions', submissionId), {

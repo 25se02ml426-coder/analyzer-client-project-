@@ -1,12 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Save, Loader2, CheckCircle2, ShieldCheck, LogOut } from 'lucide-react';
+import { Save, Loader2, CheckCircle2, ShieldCheck } from 'lucide-react';
 import { AppShell } from '../components/AppShell';
 import { useAuth } from '../context/AuthContext';
 
 export function SettingsPage() {
-  const { user, profile, saveProfileSettings, logout } = useAuth();
-  const navigate = useNavigate();
+  const { profile, saveProfileSettings } = useAuth();
 
   const [displayName, setDisplayName] = useState('');
   const [companyName, setCompanyName] = useState('');
@@ -50,7 +48,7 @@ export function SettingsPage() {
       <div className="max-w-2xl space-y-6">
         <div>
           <h1 className="font-display text-2xl font-bold text-slate-900">
-            Account &amp; Workspace Settings
+            Workspace Settings
           </h1>
           <p className="mt-1 text-sm text-slate-600">
             Manage your freelancer profile used in exported project briefs and scope approval records.
@@ -73,17 +71,6 @@ export function SettingsPage() {
           onSubmit={handleSubmit}
           className="bg-white border border-slate-200 rounded-xl p-6 space-y-5"
         >
-          <div>
-            <label className="block text-xs font-medium text-slate-600 mb-1">
-              Signed-In Email
-            </label>
-            <input
-              type="text"
-              value={profile?.email || user?.email || ''}
-              disabled
-              className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg text-slate-500"
-            />
-          </div>
 
           <div>
             <label className="block text-xs font-medium text-slate-600 mb-1">
@@ -143,19 +130,7 @@ export function SettingsPage() {
             </div>
           </div>
 
-          <div className="pt-3 border-t border-slate-200 flex items-center justify-between gap-4">
-            <button
-              type="button"
-              onClick={async () => {
-                await logout();
-                navigate('/');
-              }}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg whitespace-nowrap shrink-0"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              <span>Sign Out</span>
-            </button>
-
+          <div className="pt-3 border-t border-slate-200 flex items-center justify-end gap-4">
             <button
               type="submit"
               disabled={saving}
@@ -170,9 +145,9 @@ export function SettingsPage() {
         <div className="bg-white border border-slate-200 rounded-xl p-5 flex items-start gap-3 text-xs text-slate-600">
           <ShieldCheck className="w-5 h-5 text-[#1E40AF] shrink-0 mt-0.5" />
           <div>
-            <div className="font-semibold text-slate-900">Data Isolation &amp; AI Safeguards</div>
+            <div className="font-semibold text-slate-900">Instant Workspace &amp; AI Safeguards</div>
             <p className="mt-1 leading-relaxed">
-              Projects, requirements, tasks, and feedback records are scoped strictly to your verified account. All AI analyses run server-side and never auto-approve client scope changes.
+              Projects, requirements, tasks, and feedback records are saved automatically in your browser workspace so you can start planning immediately without signing in. All AI analyses run server-side and never auto-approve client scope changes.
             </p>
           </div>
         </div>

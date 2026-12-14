@@ -1,12 +1,18 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
-import { onAuthStateChanged, type User } from 'firebase/auth';
-import { auth, signInWithGoogle, signOutUser } from '../lib/firebase';
-import { ensureUserProfile, updateUserProfileSettings } from '../lib/firestoreService';
+import React, { createContext, useContext, useState } from 'react';
+import { updateUserProfileSettings } from '../lib/firestoreService';
+import { ensureLocalUserProfile, GUEST_WORKSPACE_UID } from '../lib/localWorkspaceStore';
 import type { UserProfile } from '../types/project';
 
+export interface WorkspaceUser {
+  uid: string;
+  displayName: string;
+  email: string;
+  isGuest: boolean;
+}
+
 interface AuthContextValue {
-  user: User | null;
-  profile: UserProfile | null;
+  user: WorkspaceUser;
+  profile: UserProfile;
   authReady: boolean;
   signingIn: boolean;
   authError: string | null;
@@ -22,51 +28,32 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
-export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<User | null>(null);
-  const [profile, setProfile] = useState<UserProfile | null>(null);
-  const [authReady, setAuthReady] = useState(false);
-  const [signingIn, setSigningIn] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
+function createInitialWorkspace(): { user: WorkspaceUser; profile: UserProfile } {
+  const loadedProfile = ensureLocalUserProfile(
+    GUEST_WORKSPACE_UID,
+    'Freelancer',
+    'Instant Workspace'
+  );
+  return {
+    profile: loadedProfile,
+    user: {
+      uid: GUEST_WORKSPACE_UID,
+      displayName: loadedProfile.displayName || 'Freelancer',
+      email: loadedProfile.email || 'Instant Workspace',
+      isGuest: true,
+    },
+  };
+}
 
-  useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
-      setUser(nextUser);
-      if (nextUser) {
-        try {
-          const loaded = await ensureUserProfile(nextUser);
-          setProfile(loaded);
-          setAuthError(null);
-        } catch (err: any) {
-          console.error('Failed to ensure user profile:', err);
-          setAuthError(err?.message || 'Failed to load profile.');
-        }
-      } else {
-        setProfile(null);
-      }
-      setAuthReady(true);
-    });
-    return unsubscribe;
-  }, []);
+export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const [workspace, setWorkspace] = useState(createInitialWorkspace);
 
   const loginWithGoogle = async () => {
-    setSigningIn(true);
-    setAuthError(null);
-    try {
-      const signedInUser = await signInWithGoogle();
-      const loaded = await ensureUserProfile(signedInUser);
-      setProfile(loaded);
-    } catch (err: any) {
-      setAuthError(err?.message || 'Sign-in was cancelled or failed.');
-      throw err;
-    } finally {
-      setSigningIn(false);
-    }
+    setWorkspace(createInitialWorkspace());
   };
 
   const logout = async () => {
-    await signOutUser();
-    setProfile(null);
+    setWorkspace(createInitialWorkspace());
   };
 
   const saveProfileSettings = async (updates: {
@@ -75,27 +62,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     defaultCurrency: string;
     defaultHourlyRate: number;
   }) => {
-    if (!user) throw new Error('Not signed in.');
-    await updateUserProfileSettings(user.uid, updates);
-    setProfile((prev) =>
-      prev
-        ? {
-            ...prev,
-            ...updates,
-            updatedAt: new Date().toISOString(),
-          }
-        : prev
-    );
+    await updateUserProfileSettings(workspace.user.uid, updates);
+    const nextDisplayName = updates.displayName.trim() || 'Freelancer';
+    setWorkspace((prev) => ({
+      user: {
+        ...prev.user,
+        displayName: nextDisplayName,
+      },
+      profile: {
+        ...prev.profile,
+        ...updates,
+        displayName: nextDisplayName,
+        updatedAt: new Date().toISOString(),
+      },
+    }));
   };
 
   return (
     <AuthContext.Provider
       value={{
-        user,
-        profile,
-        authReady,
-        signingIn,
-        authError,
+        user: workspace.user,
+        profile: workspace.profile,
+        authReady: true,
+        signingIn: false,
+        authError: null,
         loginWithGoogle,
         logout,
         saveProfileSettings,

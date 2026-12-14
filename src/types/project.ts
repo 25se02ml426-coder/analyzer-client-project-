@@ -411,3 +411,204 @@ export interface ChatTurn {
   actionStatusText?: string;
   createdAt: string;
 }
+
+export type GroundingStatus =
+  | 'Client Confirmed'
+  | 'AI Proposed / Assumption'
+  | 'Pending Clarification';
+
+export type UiMockupArchetype =
+  | 'dashboard'
+  | 'auth'
+  | 'workspace'
+  | 'form'
+  | 'table'
+  | 'customer_portal'
+  | 'analytics';
+
+export interface ProjectPlanUiInteraction {
+  element: string;
+  actionType: 'Button' | 'Form' | 'Filter' | 'Table Row' | 'Navigation' | 'Modal' | 'Link';
+  behavior: string;
+}
+
+export interface ProjectPlanUiScreenSpec {
+  id: string;
+  screenNumber: number;
+  title: string;
+  archetype: UiMockupArchetype;
+  included: boolean;
+  inclusionReason: string;
+  purpose: string;
+  targetUsers: string;
+  groundingStatus: GroundingStatus;
+  layoutSummary: string;
+  navItems: string[];
+  primaryActionLabel: string;
+  secondaryActionLabel?: string;
+  kpis?: Array<{ label: string; value: string; note?: string }>;
+  formFields?: Array<{ label: string; fieldType: string; placeholder: string; required?: boolean }>;
+  tableColumns?: string[];
+  tableSampleRows?: string[][];
+  chartTitle?: string;
+  chartSeriesLabels?: string[];
+  highlights?: string[];
+  interactions: ProjectPlanUiInteraction[];
+}
+
+export interface ProjectPlanDiagramNode {
+  id: string;
+  label: string;
+  lane: 'Users' | 'Frontend' | 'Backend' | 'Database' | 'External Services';
+  note?: string;
+  groundingStatus?: GroundingStatus;
+}
+
+export interface ProjectPlanDiagramEdge {
+  fromId: string;
+  toId: string;
+  label: string;
+}
+
+export interface ProjectPlanDatabaseEntity {
+  name: string;
+  purpose: string;
+  groundingStatus: GroundingStatus;
+  fields: Array<{
+    name: string;
+    type: string;
+    keyType: 'PK' | 'FK' | 'None';
+    constraints: string;
+  }>;
+}
+
+export interface ProjectPlanDatabaseRelationship {
+  fromEntity: string;
+  toEntity: string;
+  cardinality: '1:1' | '1:N' | 'M:N';
+  description: string;
+}
+
+export interface ProjectPlanDocumentSpec {
+  generatedAt: string;
+  documentVersionLabel: string;
+  accuracyNotice: string;
+  sectionAOverview: {
+    projectName: string;
+    clientName: string;
+    clientBusinessAndIndustry: string;
+    businessBackground: string;
+    mainProblem: string;
+    projectObjective: string;
+    proposedSolution: string;
+    budgetSummary: string;
+    timelineSummary: string;
+  };
+  sectionBRequirements: Array<{
+    id: string;
+    originalRequirement: string;
+    interpretedRequirement: string;
+    expectedFunctionality: string;
+    priority: 'High' | 'Medium' | 'Low';
+    implementationApproach: string;
+    groundingStatus: GroundingStatus;
+    evidenceQuote?: string;
+  }>;
+  sectionCMissingAndClarifications: Array<{
+    id: string;
+    category:
+      | 'Missing Requirement'
+      | 'Ambiguous Statement'
+      | 'Conflicting Information'
+      | 'Unclear Business Rule';
+    issue: string;
+    projectImpact: string;
+    clarificationQuestion: string;
+    status: 'Pending Clarification' | 'Resolved';
+    resolutionAnswer?: string;
+  }>;
+  sectionDRiskAnalysis: Array<{
+    id: string;
+    category:
+      | 'Inconsistent Data'
+      | 'Undefined Business Policy'
+      | 'Technical Limitation'
+      | 'Security Concern'
+      | 'Integration Dependency';
+    riskTitle: string;
+    severity: 'High' | 'Medium' | 'Low';
+    likelihood: 'High' | 'Medium' | 'Low';
+    impactDescription: string;
+    mitigationStrategy: string;
+  }>;
+  sectionEFunctionalRequirements: Array<{
+    id: string;
+    featureName: string;
+    purpose: string;
+    targetUsers: string;
+    howItWorks: string;
+    inputs: string[];
+    outputs: string[];
+    dependencies: string[];
+    groundingStatus: GroundingStatus;
+  }>;
+  sectionFSystemWorkflow: {
+    summary: string;
+    stepByStepFlow: Array<{
+      stepNumber: number;
+      actorOrLayer: string;
+      action: string;
+      dataMoved: string;
+    }>;
+    diagramNodes: ProjectPlanDiagramNode[];
+    diagramEdges: ProjectPlanDiagramEdge[];
+  };
+  sectionGUiUxDesign: {
+    designPrinciples: string[];
+    screens: ProjectPlanUiScreenSpec[];
+  };
+  sectionHDatabaseDesign: {
+    dataFlowSummary: string;
+    entities: ProjectPlanDatabaseEntity[];
+    relationships: ProjectPlanDatabaseRelationship[];
+  };
+  sectionITechnicalArchitecture: {
+    frontend: { recommendation: string; rationale: string; groundingStatus: GroundingStatus };
+    backend: { recommendation: string; rationale: string; groundingStatus: GroundingStatus };
+    database: { recommendation: string; rationale: string; groundingStatus: GroundingStatus };
+    apisAndIntegrations: {
+      recommendation: string;
+      rationale: string;
+      groundingStatus: GroundingStatus;
+    };
+    authentication: { recommendation: string; rationale: string; groundingStatus: GroundingStatus };
+    hostingAndDeployment: {
+      recommendation: string;
+      rationale: string;
+      groundingStatus: GroundingStatus;
+    };
+  };
+  sectionJDevelopmentRoadmap: Array<{
+    phaseNumber: number;
+    phaseName: string;
+    objective: string;
+    keyActivities: string[];
+    expectedOutput: string;
+    estimatedTimelineNote: string;
+    dependencies: string;
+  }>;
+  sectionKTestingAndQa: {
+    functionalTesting: string[];
+    userAcceptanceTesting: string[];
+    securityTesting: string[];
+    dataValidation: string[];
+    workflowTesting: string[];
+  };
+  sectionLFinalDeliverables: Array<{
+    title: string;
+    description: string;
+    acceptanceCondition: string;
+    groundingStatus: GroundingStatus;
+  }>;
+}
+

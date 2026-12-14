@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard,
   FilePlus2,
@@ -13,7 +13,6 @@ import {
   ListChecks,
   Menu,
   X,
-  LogOut,
   PanelRightOpen,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -27,10 +26,9 @@ interface AppShellProps {
 }
 
 export function AppShell({ breadcrumb, children, primaryAction }: AppShellProps) {
-  const { user, profile, logout } = useAuth();
+  const { user, profile } = useAuth();
   const { activeProject, assistantOpen, setAssistantOpen } = useWorkspace();
   const location = useLocation();
-  const navigate = useNavigate();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   const isActivePath = (path: string) => location.pathname === path;
@@ -52,11 +50,6 @@ export function AppShell({ breadcrumb, children, primaryAction }: AppShellProps)
         { label: 'Export PDF', to: `/projects/${activeProject.id}/export`, icon: Download },
       ]
     : [];
-
-  const handleLogout = async () => {
-    await logout();
-    navigate('/');
-  };
 
   const sidebarContent = (
     <div className="flex flex-col h-full bg-white border-r border-slate-200">
@@ -141,17 +134,17 @@ export function AppShell({ breadcrumb, children, primaryAction }: AppShellProps)
               {profile?.displayName || user?.displayName || 'Freelancer'}
             </p>
             <p className="text-xs text-slate-500 truncate">
-              {profile?.email || user?.email}
+              {profile?.companyName || 'Instant Workspace'}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={handleLogout}
-            title="Sign out"
+          <Link
+            to="/settings"
+            onClick={() => setMobileNavOpen(false)}
+            title="Workspace settings"
             className="p-2 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors shrink-0"
           >
-            <LogOut className="w-4 h-4" />
-          </button>
+            <Settings className="w-4 h-4" />
+          </Link>
         </div>
       </div>
     </div>

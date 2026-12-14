@@ -1,10 +1,8 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, CheckCircle2, FileText, ShieldCheck, Layers } from 'lucide-react';
-import { useAuth } from '../context/AuthContext';
 
 export function LandingPage() {
-  const { user } = useAuth();
   const [heroImgFailed, setHeroImgFailed] = useState(false);
   const [detailImgFailed, setDetailImgFailed] = useState(false);
 
@@ -49,10 +47,10 @@ export function LandingPage() {
 
           <div className="flex items-center gap-3 shrink-0">
             <Link
-              to={user ? '/dashboard' : '/login'}
+              to="/dashboard"
               className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-[#1E40AF] hover:bg-[#1D4ED8] rounded-lg transition-colors whitespace-nowrap shrink-0"
             >
-              <span>{user ? 'Open Workspace' : 'Start Free'}</span>
+              <span>Open Workspace</span>
               <ArrowRight className="w-4 h-4" />
             </Link>
           </div>
@@ -75,10 +73,10 @@ export function LandingPage() {
 
             <div className="mt-8 flex flex-wrap items-center gap-4">
               <Link
-                to={user ? '/new-project' : '/login'}
+                to="/new-project"
                 className="inline-flex items-center gap-2 px-6 py-3 text-sm font-medium text-white bg-[#1E40AF] hover:bg-[#1D4ED8] rounded-lg transition-colors whitespace-nowrap shrink-0"
               >
-                <span>{user ? 'Analyse a Client Request' : 'Sign In & Analyse a Brief'}</span>
+                <span>Analyse a Client Request</span>
                 <ArrowRight className="w-4 h-4" />
               </Link>
               <a
@@ -266,10 +264,10 @@ export function LandingPage() {
             </p>
           </div>
           <Link
-            to={user ? '/dashboard' : '/login'}
+            to="/dashboard"
             className="inline-flex items-center gap-2 px-6 py-3.5 text-sm font-medium text-slate-900 bg-white hover:bg-slate-100 rounded-lg transition-colors whitespace-nowrap shrink-0"
           >
-            <span>{user ? 'Go to Dashboard' : 'Get Started with BriefReady'}</span>
+            <span>Go to Dashboard</span>
             <ArrowRight className="w-4 h-4" />
           </Link>
         </div>

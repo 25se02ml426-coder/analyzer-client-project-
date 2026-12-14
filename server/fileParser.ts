@@ -1,26 +1,10 @@
 import path from 'path';
 import mammoth from 'mammoth';
 import { extractText } from 'unpdf';
-import { GoogleGenAI } from '@google/genai';
-import { generateContentWithRetry } from './geminiService.ts';
+import { generateContentWithRetry, getGeminiClient } from './geminiService.ts';
 
 const ALLOWED_EXTENSIONS = new Set(['.pdf', '.docx', '.txt', '.md']);
 const MAX_EXTRACTED_CHARS = 38000;
-
-function getGeminiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    throw new Error('GEMINI_API_KEY is not configured on the server.');
-  }
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
-}
 
 export async function extractDocumentText(
   buffer: Buffer,
